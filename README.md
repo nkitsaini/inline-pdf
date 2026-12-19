@@ -84,3 +84,7 @@ The forwarded ref provides `exportPdf(): Uint8Array`, `goToPage(number)`, `undo(
 ## Checks
 
 `npm run check` type-checks the library and demo. `npm test` builds the package and runs PDF round-trip tests. Set `TEST_TTF` to a Greek-capable TrueType file to include the optional font test. For the browser workflow, run `npx playwright-core install chromium` or set `CHROMIUM_PATH` to a local browser executable, then run `npm run test:browser`.
+
+## License
+
+Inline PDF is available under the [MIT License](LICENSE). See [third-party notices](NOTICE.md) for bundled components.
