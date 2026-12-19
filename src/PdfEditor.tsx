@@ -941,6 +941,14 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
       height: r.height * scale,
     };
   }
+  function previewSize(run: TextRun, boxWidth: number) {
+    const ratio = run.previewScale ?? 1;
+    return {
+      width: boxWidth / ratio,
+      transform: ratio === 1 ? undefined : `scaleX(${ratio})`,
+      transformOrigin: "top left",
+    };
+  }
   function update(next: Item) {
     const r = next.kind === "text" ? measure(next, fontFamily) : next;
     if (
@@ -1652,6 +1660,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
                   {ghost.kind === "text" && (
                     <div
                       style={{
+                        ...previewSize(ghost, ghost.width * scale),
                         fontFamily: family(ghost, fontFamily),
                         color: ghost.color,
                         fontSize: ghost.size * scale,
@@ -1695,7 +1704,9 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
                   }
                   ref={input}
                   wrap={
-                    draft.kind === "text" && draft.wrapWidth ? "soft" : "off"
+                    draft.kind === "text" && (draft.lines?.length ?? 0) > 1
+                      ? "soft"
+                      : "off"
                   }
                   placeholder={
                     draft.kind === "note" ? "Add a comment…" : "Type here"
@@ -1709,12 +1720,15 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
                           lineHeight: draft.leading ?? 1.2,
                           textAlign: draft.align,
                           overflowWrap: "anywhere",
-                          width: draft.wrapWidth
-                            ? draft.wrapWidth * scale
-                            : Math.min(
-                                (width - draft.x) * scale,
-                                Math.max(100, (draft.width + 8) * scale),
-                              ),
+                          ...previewSize(
+                            draft,
+                            draft.wrapWidth
+                              ? draft.wrapWidth * scale
+                              : Math.min(
+                                  (width - draft.x) * scale,
+                                  Math.max(100, (draft.width + 8) * scale),
+                                ),
+                          ),
                           height: (draft.height + 0.25 * draft.size) * scale,
                           fontSize: draft.size * scale,
                           fontFamily: family(draft, fontFamily),

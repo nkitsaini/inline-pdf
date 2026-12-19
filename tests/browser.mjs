@@ -277,6 +277,60 @@ try {
   });
   await p.getByText(/1 digital signature detected/).click();
   await p.getByText(/Signature 1 · Review/).waitFor();
+
+  // Simulate a phone with a wider substitute for the PDF's Times-Roman.
+  const phone = await browser.newPage({
+    viewport: { width: 375, height: 800 },
+    isMobile: true,
+    hasTouch: true,
+    deviceScaleFactor: 2,
+  });
+  phone.setDefaultTimeout(10000);
+  phone.on("pageerror", (e) => errors.push(e));
+  await phone.goto(p.url());
+  const tap = (name) => phone.getByRole("button", { name, exact: true }).tap();
+  await phone.evaluate(async () => {
+    const face = new FontFace(
+      "Times New Roman",
+      'local("Liberation Serif"), local("Times New Roman"), local("DejaVu Serif")',
+      { sizeAdjust: "125%" },
+    );
+    document.fonts.add(await face.load());
+  });
+  await tap("A garden for everyone");
+  const heading = phone.getByLabel("Edit text", { exact: true });
+  const singleLine = () =>
+    heading.evaluate(
+      (el) =>
+        el.clientHeight < parseFloat(getComputedStyle(el).lineHeight) * 1.5 &&
+        el.scrollWidth <= el.clientWidth + 1 &&
+        el.scrollHeight <= el.clientHeight + 1,
+    );
+  assert(await singleLine());
+  await heading.evaluate((el) =>
+    el.setSelectionRange(el.value.length, el.value.length),
+  );
+  await heading.press("Backspace");
+  assert.equal(await heading.inputValue(), "A garden for everyon");
+  assert(await singleLine());
+  await tap("Apply");
+  const phoneDownload = phone.waitForEvent("download");
+  await tap("Download");
+  const saved = await getDocument({
+    data: new Uint8Array(await fs.readFile(await (await phoneDownload).path())),
+    verbosity: 0,
+  }).promise;
+  const content = await (await saved.getPage(1)).getTextContent();
+  assert(content.items.some((item) => item.str === "A garden for everyon"));
+  await tap("A garden for everyon");
+  await heading.fill("A garden for everyone in our neighborhood");
+  assert(
+    await heading.evaluate(
+      (el) =>
+        el.clientHeight > parseFloat(getComputedStyle(el).lineHeight) * 1.5,
+    ),
+  );
+  await phone.close();
   assert.deepEqual(errors, []);
   console.log("Browser workflow passed");
 } finally {

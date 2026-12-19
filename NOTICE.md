@@ -2,6 +2,8 @@
 
 The package build copies the WebAssembly binary from @embedpdf/pdfium. Its wrapper license and the PDFium third-party notices accompany the binary in dist/LICENSE and dist/LICENSE.pdfium. Retain the notices when distributing the binary.
 
+The editor uses the MIT-licensed @pdf-lib/standard-fonts package for standard PDF font metrics. See LICENSE.md in that package.
+
 The React interface uses lucide-react icons. See the license in that package for the ISC and MIT notices.
 
 The optional Google Fonts catalog uses the MIT-licensed @expo-google-fonts/font-directory metadata from Expo. The picker downloads static font files on demand. Font files retain their individual licenses. Check the applicable font license before redistributing font files.

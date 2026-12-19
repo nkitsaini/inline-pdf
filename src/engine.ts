@@ -17,6 +17,7 @@ export type TextRun = Box & {
   kind: "text";
   original?: number;
   wrapWidth?: number;
+  previewScale?: number;
   lines?: string[];
   leading?: number;
   sources?: TextRun[];

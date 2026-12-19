@@ -1,3 +1,5 @@
+import { Encodings, Font, type IFontNames } from "@pdf-lib/standard-fonts";
+import { fontName } from "./engine.js";
 import { wrapLines } from "./layout.js";
 import type { Box, Change, Edits, Item, Point, TextRun } from "./engine.js";
 
@@ -72,23 +74,43 @@ export function measure(t: TextRun, custom: string) {
     t.size + "px",
     family(t, custom),
   ].join(" ");
+  const browserWidth = (text: string) => ctx.measureText(text).width;
+  // PDFium writes standard fonts with unkerned glyph advances. A phone's
+  // substitute font can be much wider and must not dictate PDF line breaks.
+  const font =
+    t.font === "Custom" ? undefined : Font.load(fontName(t) as IFontNames);
+  function textWidth(text: string) {
+    if (!font) return browserWidth(text);
+    let units = 0;
+    for (const char of text) {
+      const code = char.codePointAt(0)!;
+      if (!Encodings.WinAnsi.canEncodeUnicodeCodePoint(code))
+        return browserWidth(text);
+      const glyph = Encodings.WinAnsi.encodeUnicodeCodePoint(code);
+      const advance = font.getWidthOfGlyph(glyph.name);
+      if (advance === undefined) return browserWidth(text);
+      units += advance;
+    }
+    return (units * t.size) / 1000;
+  }
   const lines = t.wrapWidth
-    ? wrapLines(t.text, t.wrapWidth, (s) => ctx.measureText(s).width)
+    ? wrapLines(t.text, t.wrapWidth, textWidth)
     : t.text.split("\n");
-  const width = lines.reduce(
-    (w, l) => Math.max(w, ctx.measureText(l).width),
-    t.size * 0.35,
-  );
+  const widths = lines.map(textWidth);
+  const width = widths.reduce((w, n) => Math.max(w, n), t.size * 0.35);
+  const previewWidth = font
+    ? lines.reduce((w, line) => Math.max(w, browserWidth(line)), 0)
+    : width;
   return {
     ...t,
     lines: t.wrapWidth ? lines : undefined,
+    previewScale: previewWidth > width ? width / previewWidth : 1,
     offsets:
       t.align && t.align !== "left"
-        ? lines.map((l) =>
+        ? widths.map((w) =>
             Math.max(
               0,
-              ((t.wrapWidth || width) - ctx.measureText(l).width) /
-                (t.align === "center" ? 2 : 1),
+              ((t.wrapWidth || width) - w) / (t.align === "center" ? 2 : 1),
             ),
           )
         : undefined,
