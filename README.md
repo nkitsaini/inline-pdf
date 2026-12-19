@@ -91,7 +91,7 @@ The forwarded ref provides `exportPdf(): Uint8Array`, `goToPage(number)`, `undo(
 
 ## Demo build
 
-Run `npm run build:demo` to generate a static site in `demo-dist/`. GitHub Pages serves the root of the separate `gh-pages` branch. Republish the built files there after changing the demo.
+Run `npm run build:demo` to generate a static site in `demo-dist/`. On each push to `main`, the [Publish demo workflow](https://github.com/nkitsaini/inline-pdf/actions/workflows/pages.yml) type-checks the project, runs the engine tests, builds the demo and deploys it to GitHub Pages. To redeploy manually, choose **Run workflow** on `main` in GitHub Actions.
 
 ## Checks
 
