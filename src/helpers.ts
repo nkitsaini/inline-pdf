@@ -1,7 +1,11 @@
 import { wrapLines } from "./layout.js";
 import type { Box, Change, Edits, Item, Point, TextRun } from "./engine.js";
 
-export type Snapshot = { bytes: Uint8Array; edits: Edits };
+export type Snapshot = {
+  redactionPage?: number;
+  bytes: Uint8Array;
+  edits: Edits;
+};
 export const clamp = (v: number, max: number, min = 0) =>
   Math.max(min, Math.min(max, v));
 export function bounds(points: Point[]): Box {

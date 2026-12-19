@@ -803,5 +803,75 @@ export async function createEngine(
       }
     });
   }
-  return { render, save, organize, find, extract };
+  // Apply to a fresh document, then reopen the saved bytes. Never present
+  // a painted rectangle as successful text removal on an image-only page.
+  function redact(bytes: Uint8Array, index: number, box: Box) {
+    function selected(p: number, g: Geometry) {
+      const tp = check(m.FPDFText_LoadPage(p));
+      try {
+        return buffer(32, (q) => {
+          const n = m.FPDFText_CountChars(tp);
+          for (let i = 0; i < n; i++) {
+            const code = m.FPDFText_GetUnicode(tp, i);
+            if (!code || code > 0x10ffff || !String.fromCodePoint(code).trim())
+              continue;
+            if (!m.FPDFText_GetCharBox(tp, i, q, q + 8, q + 16, q + 24))
+              continue;
+            const [l, r, b, t] = heap.HEAPF64.subarray(q / 8, q / 8 + 4);
+            const { x, y } = g.screen((l + r) / 2, (b + t) / 2);
+            if (
+              x >= box.x &&
+              x <= box.x + box.width &&
+              y >= box.y &&
+              y <= box.y + box.height
+            )
+              return true;
+          }
+          return false;
+        });
+      } finally {
+        m.FPDFText_ClosePage(tp);
+      }
+    }
+    const out = document(bytes, (doc) => {
+      page(doc, index, (p, g) => {
+        check(
+          selected(p, g),
+          "No removable text selected. Drag across the middle of the letters.",
+        );
+        const a = g.pdf(box.x, box.y),
+          b = g.pdf(box.x + box.width, box.y + box.height);
+        const left = Math.min(a[0], b[0]),
+          top = Math.max(a[1], b[1]),
+          right = Math.max(a[0], b[0]),
+          bottom = Math.min(a[1], b[1]);
+        const error =
+          "No removable text found. Select text, not an image or empty space.";
+        buffer(16, (q) => {
+          heap.HEAPF32.set([left, top, right, bottom], q / 4);
+          check(m.EPDFText_RedactInRect(p, q, false, false), error);
+        });
+        check(!selected(p, g), error);
+        const rect = m.FPDFPageObj_CreateNewRect(
+          left,
+          bottom,
+          right - left,
+          top - bottom,
+        );
+        insert(p, rect, () => {
+          check(m.FPDFPageObj_SetFillColor(rect, 0, 0, 0, 255));
+          check(m.FPDFPath_SetDrawMode(rect, 2, false));
+        });
+        check(m.FPDFPage_GenerateContent(p));
+      });
+      return serialize(doc);
+    });
+    document(out, (doc) =>
+      page(doc, index, (p, g) =>
+        check(!selected(p, g), "Unable to confirm removal after saving."),
+      ),
+    );
+    return out;
+  }
+  return { render, save, organize, find, extract, redact };
 }

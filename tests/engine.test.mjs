@@ -253,3 +253,49 @@ test("group compatible fragments and lines, keep adjacent columns and remove all
     16,
   );
 });
+
+test("basic redaction removes selected letters, keeps surrounding text and paints the region", async () => {
+  const pdf = await PDFDocument.create();
+  const p = pdf.addPage([600, 700]);
+  p.drawText("Public SECRET right", { x: 50, y: 600, size: 20 });
+  p.drawText("Other line", { x: 50, y: 540, size: 20 });
+  const bytes = await pdf.save();
+  const area = { x: 111, y: 80, width: 81, height: 24 };
+  const out = engine.redact(bytes, 0, area);
+  const reader = await getDocument({ data: out.slice(), verbosity: 0 }).promise;
+  const text = (await (await reader.getPage(1)).getTextContent()).items
+    .map((i) => i.str)
+    .join(" ");
+  assert.doesNotMatch(text, /SECRET/);
+  assert.match(text, /Public\s+right\s+Other line/);
+  const view = engine.render(out, 0, [], 1);
+  const offset = (90 * 600 + 125) * 4;
+  assert.deepEqual([...view.pixels.slice(offset, offset + 4)], [0, 0, 0, 255]);
+  assert.throws(() => engine.redact(out, 0, area), /No removable/);
+  assert.throws(
+    () => engine.redact(bytes, 0, { ...area, y: 300 }),
+    /No removable/,
+  );
+  assert.equal(engine.find(bytes, {}, "SECRET").length, 1);
+});
+test("redact on rotated page and reject image-only areas", async () => {
+  const src = await sample();
+  const run = engine.render(src, 0, [], 1).runs[0];
+  const image = {
+    kind: "image",
+    x: 110,
+    y: 150,
+    width: 50,
+    height: 50,
+    pixelWidth: 1,
+    pixelHeight: 1,
+    pixels: new Uint8ClampedArray([255, 0, 0, 255]),
+  };
+  const bytes = engine.save(src, {
+    1: [image, { ...run, original: undefined }],
+  });
+  assert.throws(() => engine.redact(bytes, 1, image), /No removable/);
+  const out = engine.redact(bytes, 1, run);
+  assert.equal(engine.render(out, 1, [], 1).runs.length, 0);
+  assert.equal(engine.render(out, 0, [], 1).runs.length, 3);
+});

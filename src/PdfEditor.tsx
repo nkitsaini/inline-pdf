@@ -12,6 +12,7 @@ import {
 import {
   MousePointer2,
   Pilcrow,
+  SquareDashed,
   WrapText,
   FileSignature,
   Type,
@@ -79,7 +80,7 @@ import { paragraph } from "./layout.js";
 import { Signature } from "./Signature.js";
 
 export type Tool =
-  "paragraph" | "select" | "pan" | "text" | "note" | Mark["kind"];
+  "redact" | "paragraph" | "select" | "pan" | "text" | "note" | Mark["kind"];
 export type PdfEditorProps = {
   src: Uint8Array | ArrayBuffer | Blob | string;
   wasmUrl?: string;
@@ -135,6 +136,12 @@ const tools: [Tool, string, LucideIcon, string][] = [
     "Strikeout",
     Strikethrough,
     "Drag across text or click a text run.",
+  ],
+  [
+    "redact",
+    "Redact",
+    SquareDashed,
+    "Drag over text or click a run to remove it. Undo restores it.",
   ],
   ["pen", "Draw", PenLine, "Draw on the page."],
   ["rectangle", "Box", Square, "Drag to draw a rectangle."],
@@ -416,7 +423,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     if (!past.length) return;
     clear();
     setResults(undefined);
-    setIndex(0);
+    setIndex(now.redactionPage ?? 0);
     const prior = past[past.length - 1];
     if (prior.bytes === now.bytes) setIndex(index);
     setHistory({
@@ -429,7 +436,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     if (!future.length) return;
     clear();
     setResults(undefined);
-    if (future[0].bytes !== now.bytes) setIndex(0);
+    if (future[0].bytes !== now.bytes) setIndex(future[0].redactionPage ?? 0);
     setHistory({
       past: [...past, now],
       now: future[0],
@@ -709,7 +716,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
       const b = bounds(tool === "pen" ? g.points : [g.at, p]);
       setGhost({
         ...b,
-        kind: tool,
+        kind: tool === "redact" ? "rectangle" : tool,
         weight,
         color: marker,
         id: "preview",
@@ -725,6 +732,34 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     if (!g || !e.isPrimary) return;
     gesture.current = null;
     setGhost(undefined);
+    if (tool === "redact") {
+      const final = point(e);
+      const drag = Math.hypot(final.x - g.at.x, final.y - g.at.y) * scale >= 3;
+      const box = drag
+        ? bounds([g.at, final])
+        : all.find(
+            (i) =>
+              i.kind === "text" &&
+              g.at.x >= i.x &&
+              g.at.x <= i.x + i.width &&
+              g.at.y >= i.y &&
+              g.at.y <= i.y + i.height,
+          );
+      if (!box) {
+        setMessage("Click editable text or drag across a word.");
+        return;
+      }
+      try {
+        const bytes = engine.redact(exportPdf(), index, box);
+        clear();
+        record({ bytes, edits: {}, redactionPage: index });
+        setQuery("");
+        setReplacement("");
+      } catch (error) {
+        report(error);
+      }
+      return;
+    }
     if (ghost) {
       commit(g.item ? ghost : { ...ghost, id: id() });
       if (!g.item) setSelected(undefined);
@@ -797,7 +832,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
   const color = current && "color" in current ? current.color : marker;
   const canPaint = current
     ? "color" in current
-    : !["select", "pan", "text", "note", "paragraph"].includes(tool);
+    : !["select", "pan", "text", "note", "paragraph", "redact"].includes(tool);
   const hint = tools.find((t) => t[0] === tool)![3];
   return (
     <div
@@ -1274,6 +1309,12 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
           <span>{hint}</span>
         )}
       </div>
+      {tool === "redact" && (
+        <div className="ipe-redact-warning" role="note">
+          Basic text removal only. Images, annotations, metadata and hidden data
+          can remain. Do not use for confidential documents.
+        </div>
+      )}
       {message && (
         <div role="alert">
           {message}
@@ -1350,9 +1391,11 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
                   ...pos(ghost),
                   outlineColor: "color" in ghost ? ghost.color : ink,
                   background:
-                    ghost.kind === "highlight"
-                      ? ghost.color + "66"
-                      : "transparent",
+                    tool === "redact"
+                      ? "#000a"
+                      : ghost.kind === "highlight"
+                        ? ghost.color + "66"
+                        : "transparent",
                 }}
               >
                 {ghost.kind === "pen" && (

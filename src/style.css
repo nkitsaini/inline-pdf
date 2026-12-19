@@ -291,3 +291,10 @@
 .ipe .ipe-signatures svg {
   vertical-align: middle;
 }
+.ipe .ipe-redact-warning {
+  font-size: 12px;
+  color: #722a0a;
+  background: #fff1de;
+  padding: 6px 12px;
+  text-align: center;
+}

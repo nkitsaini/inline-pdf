@@ -26,6 +26,23 @@ try {
   const edit = p.getByLabel("Edit text", { exact: true });
   await btn("A garden for everyone").waitFor();
   if (process.env.PREVIEW) await p.screenshot({ path: process.env.PREVIEW });
+  await btn("Redact").click();
+  await p.getByText(/Basic text removal/).waitFor();
+  const paper = await p.locator(".ipe-paper").boundingBox();
+  const ratio = paper.width / 612;
+  await p.mouse.move(paper.x + 54 * ratio, paper.y + 225 * ratio);
+  await p.mouse.down();
+  await p.mouse.move(paper.x + 144 * ratio, paper.y + 242 * ratio, {
+    steps: 5,
+  });
+  await p.mouse.up();
+  await btn("Edit").click();
+  assert.equal(await btn("Overview").count(), 0);
+  await btn("Undo").click();
+  await btn("Overview").waitFor();
+  await btn("Redo").click();
+  assert.equal(await btn("Overview").count(), 0);
+  await btn("Undo").click();
   await btn("Paragraph").click();
   await btn("The courtyard will open to visitors in May.").click();
   assert((await edit.inputValue()).includes("Raised beds"));
@@ -129,13 +146,11 @@ try {
   );
   await edit.press("Escape");
   p.once("dialog", (d) => d.accept());
-  await p
-    .locator("header input[type=file]")
-    .setInputFiles({
-      name: "signed.pdf",
-      mimeType: "application/pdf",
-      buffer: Buffer.from(await signatureFixture()),
-    });
+  await p.locator("header input[type=file]").setInputFiles({
+    name: "signed.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await signatureFixture()),
+  });
   await p.getByText(/1 digital signature detected/).click();
   await p.getByText(/Signature 1 · Review/).waitFor();
   assert.deepEqual(errors, []);

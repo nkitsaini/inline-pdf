@@ -56,6 +56,7 @@ With other bundlers, copy `node_modules/inline-pdf-editor/dist/pdfium.wasm` to y
 - **Digital signatures** trigger a warning. Expand it for the reported reason and PDF timestamp when present. This detects signature contents, without checking validity, trust or signer identity.
 - **Drag** to move an object. Click an image and drag its corner to resize. Alt-click to reach an item underneath. Use Tab to focus items, arrows to nudge and Delete to remove. Shift increases the nudge distance.
 - **Text** and **Comment** place new content. **Highlight**, **Underline** and **Strikeout** work by clicking a text run or dragging a region. **Draw** and **Box** create vector paths.
+- **Redact** removes page text and paints a black rectangle. Click a run or drag across the middle of the letters. Undo restores the previous PDF. This operation commits other pending changes into the document. **Basic text removal is unsuitable for confidential information.** Images, annotations, form fields, hidden text, metadata and unused objects may remain.
 - **Image** inserts PNG, JPEG or WebP files. **Sign** opens a signature pad. The signature is a transparent image.
 - Click basic editable AcroForm text fields or checkboxes in Edit mode.
 - **Find** searches editable text across pages, ignoring case. Replace run changes every match in the current run. Replace all applies across all matching runs in one undo step.
@@ -78,7 +79,7 @@ With other bundlers, copy `node_modules/inline-pdf-editor/dist/pdfium.wasm` to y
 
 Use `onSignaturesDetected(signatures)` to receive the list when a document loads, or call `ref.current?.getSignatures()` after loading. Each `SignatureInfo` has `reason` and `time` strings, empty when missing. Drawn signatures are images and do not trigger detection.
 
-The forwarded ref provides `exportPdf(): Uint8Array`, `goToPage(number)`, `undo()`, `redo()` and `setTool(tool)`. The ref becomes available after loading. Export includes the current draft and can throw on unsupported text or invalid input. It leaves the dirty state unchanged. The exported `Tool` union covers select, paragraph, pan, text, note, highlight, underline, strikeout, rectangle and pen.
+The forwarded ref provides `exportPdf(): Uint8Array`, `goToPage(number)`, `undo()`, `redo()` and `setTool(tool)`. The ref becomes available after loading. Export includes the current draft and can throw on unsupported text or invalid input. It leaves the dirty state unchanged. The exported `Tool` union covers select, paragraph, pan, text, note, highlight, underline, strikeout, rectangle, pen and redact.
 
 ## Boundaries
 
