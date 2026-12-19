@@ -6,7 +6,11 @@ An embeddable React editor for browser-based PDF editing. Click a line to replac
 
 ## Install
 
-Install the [prebuilt GitHub release](https://github.com/nkitsaini/inline-pdf/releases/tag/v0.2.0) with npm.
+```sh
+npm install inline-pdf-editor
+```
+
+You can also install the [GitHub release](https://github.com/nkitsaini/inline-pdf/releases/tag/v0.2.0) directly.
 
 ```sh
 npm install https://github.com/nkitsaini/inline-pdf/releases/download/v0.2.0/inline-pdf-editor-0.2.0.tgz
