@@ -11,6 +11,10 @@ import {
 } from "react";
 import {
   MousePointer2,
+  Table2,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
   Pilcrow,
   SquareDashed,
   WrapText,
@@ -53,6 +57,7 @@ import {
   createEngine,
   textError,
   type Item,
+  type TableItem,
   type TextRun,
   type SignatureInfo,
   type Note,
@@ -76,12 +81,22 @@ import {
   clamp,
   type Snapshot,
 } from "./helpers.js";
+import { FontPicker, useTypefaceLoader, type FontOptions } from "./Fonts.js";
+import { TableGrid, TableControls, makeTable } from "./Tables.js";
+import { Handles, transform } from "./Transform.js";
 import { paragraph } from "./layout.js";
 import { Signature } from "./Signature.js";
 
 export type Tool =
-  "redact" | "paragraph" | "select" | "pan" | "text" | "note" | Mark["kind"];
-export type PdfEditorProps = {
+  | "table"
+  | "redact"
+  | "paragraph"
+  | "select"
+  | "pan"
+  | "text"
+  | "note"
+  | Mark["kind"];
+export type PdfEditorProps = FontOptions & {
   src: Uint8Array | ArrayBuffer | Blob | string;
   wasmUrl?: string;
   fontData?: Uint8Array;
@@ -120,6 +135,12 @@ const tools: [Tool, string, LucideIcon, string][] = [
   ["pan", "Pan", Hand, "Drag to scroll the page."],
   ["text", "Text", Type, "Click anywhere to add text."],
   [
+    "table",
+    "Table",
+    Table2,
+    "Click to insert a table. Paste cells from a spreadsheet or type in the grid.",
+  ],
+  [
     "highlight",
     "Highlight",
     Highlighter,
@@ -153,7 +174,7 @@ function errorOf(e: unknown) {
 }
 export const PdfEditor = forwardRef<PdfEditorHandle, PdfEditorProps>(
   function PdfEditor(props, ref) {
-    const { src, wasmUrl = "/pdfium.wasm", fontData } = props;
+    const { src, wasmUrl = "", fontData } = props;
     const [loaded, setLoaded] = useState<
       { engine: Engine; bytes: Uint8Array; keyId: string } | Error
     >();
@@ -199,11 +220,13 @@ type Gesture = {
   points: Point[];
   scroll: Point;
   client: Point;
-  resize?: boolean;
+  handle?: string;
 };
 const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
   {
     engine,
+    googleFonts,
+    fontSources,
     fontData,
     bytes,
     fileName = "edited.pdf",
@@ -242,6 +265,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ReturnType<Engine["find"]>>();
   const [hit, setHit] = useState(0);
+  const clipboard = useRef<Item | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const root = useRef<HTMLDivElement>(null),
     viewport = useRef<HTMLDivElement>(null),
@@ -271,13 +295,26 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
       document.fonts.delete(font);
     };
   }, [fontData]);
+  const loadTypeface = useTypefaceLoader();
   const edits = now.edits[index] ?? empty;
+  // Tables stay editable DOM grids until export. Typing in a cell should
+  // not render the full page again.
+  const painted = useRef<Change[]>([]);
+  const visible = edits.filter((c) => c.kind !== "table");
+  if (
+    visible.length !== painted.current.length ||
+    visible.some((c, i) => painted.current[i] !== c)
+  )
+    painted.current = visible;
+  const pageChanges = painted.current;
   const preview = useMemo(() => {
     try {
       const changes =
         draft?.kind === "text"
-          ? changed(now, index, draft, true).edits[index]
-          : edits;
+          ? changed(now, index, draft, true).edits[index].filter(
+              (c) => c.kind !== "table",
+            )
+          : pageChanges;
       return engine.render(
         now.bytes,
         index,
@@ -287,7 +324,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     } catch (e) {
       return errorOf(e);
     }
-  }, [engine, now.bytes, index, edits, zoom, draft?.id]);
+  }, [engine, now.bytes, index, pageChanges, zoom, draft?.id]);
   const view = preview instanceof Error ? undefined : preview;
   const detectedFor = useRef<Uint8Array | null>(null);
   useEffect(() => {
@@ -377,6 +414,20 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     setResults(undefined);
     setMessage("");
   }
+  function updateTable(t: TableItem, merge = false) {
+    if (t.y + t.height > height + 1 || t.x + t.width > width + 1) {
+      setMessage(
+        "The table would extend off the page. Move it or make it smaller.",
+      );
+      return;
+    }
+    const next = changed(now, index, t);
+    if (merge && now !== saved && !future.length) {
+      setHistory({ ...history, now: next });
+      setMessage("");
+    } else record(next);
+    setSelected(t.id);
+  }
   function commit(item: Item, remove = false) {
     record(changed(now, index, item, remove));
     setSelected(remove ? undefined : item.id);
@@ -404,11 +455,12 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
       draft.kind !== "field" && !draft.text.trim(),
     );
   }
-  function finish() {
+  function finish(keep = false) {
     try {
       const next = pending();
       if (next !== now) record(next);
       clear();
+      if (keep && draft?.text.trim()) setSelected(draft.id);
       return true;
     } catch (e) {
       report(e);
@@ -444,6 +496,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     });
   }
   function goToPage(n: number) {
+    root.current?.focus({ preventScroll: true });
     if (finish()) setIndex(clamp(Math.round(n) - 1, count - 1));
   }
   function choose(t: Tool) {
@@ -544,7 +597,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
       for (const { index, run } of allHits ? results : [results[hit]]) {
         const text = run.text.replace(pattern, () => replacement);
         const err = textError(text);
-        if (err && !fontData) throw Error(err);
+        if (err && !fontData && !run.typeface) throw Error(err);
         const updated = measure(
           { ...run, text, font: err ? "Custom" : run.font },
           fontFamily,
@@ -567,6 +620,35 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     } catch (e) {
       report(e);
     }
+  }
+  function paste(item: Item) {
+    if (item.kind === "field" || item.kind === "embedded" || draft) return;
+    if (item.width > width || item.height > height) {
+      setMessage("This item does not fit on this page.");
+      return;
+    }
+    if (
+      item.kind === "text" &&
+      item.font !== "Custom" &&
+      textError(item.text)
+    ) {
+      setMessage("Select a compatible font before duplicating this text.");
+      return;
+    }
+    const base = {
+      ...item,
+      id: id(),
+      x: clamp(item.x + 12, width - item.width),
+      y: clamp(item.y + 12, height - item.height),
+    };
+    setTool("select");
+    commit(
+      base.kind === "text"
+        ? { ...base, original: undefined }
+        : "annotation" in base
+          ? { ...base, annotation: undefined }
+          : base,
+    );
   }
   function edit(item: Item) {
     if (draft && draft.id !== item.id && !finish()) return;
@@ -612,7 +694,9 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
   const marker = tool === "highlight" ? highlight : ink;
   function start(e: PointerEvent<HTMLDivElement>) {
     if (e.button !== 0 || !e.isPrimary || e.target === input.current) return;
-    if (draft) {
+    const handle = (e.target as Element).closest<HTMLElement>("[data-handle]")
+      ?.dataset.handle;
+    if (draft && !handle) {
       finish();
       return;
     }
@@ -632,13 +716,36 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
         at.y >= r.y &&
         at.y <= r.y + r.height,
     );
-    const item =
-      tool === "select"
+    const item = handle
+      ? current
+      : tool === "select"
         ? e.altKey
           ? under.find((i) => i.id !== target?.dataset.id)
           : all.find((i) => i.id === target?.dataset.id)
         : undefined;
     setSelected(item?.id);
+    if (tool === "table") {
+      if (width < 90 || height < 96) {
+        setMessage("Page too small for a table.");
+        return;
+      }
+      const w = Math.min(360, width - 6);
+      const table = makeTable(
+        clamp(at.x, width - w),
+        clamp(at.y, height - 96),
+        w,
+      );
+      commit(table);
+      setTool("select");
+      requestAnimationFrame(() =>
+        paper.current
+          ?.querySelector<HTMLTextAreaElement>(
+            '[data-id="' + table.id + '"] textarea',
+          )
+          ?.focus(),
+      );
+      return;
+    }
     if (tool === "text" || tool === "note") {
       const base = {
         x: clamp(at.x, width - 24),
@@ -673,7 +780,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
       points: [at],
       scroll: { x: v.scrollLeft, y: v.scrollTop },
       client: { x: e.clientX, y: e.clientY },
-      resize: (e.target as HTMLElement).dataset.resize === "true",
+      handle,
     };
   }
   function move(e: PointerEvent<HTMLDivElement>) {
@@ -693,20 +800,11 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     if (g.item) {
       const r = g.item;
       if (r.kind === "field") return;
-      if (g.resize && (r.kind === "image" || r.kind === "embedded")) {
-        const w = clamp(
-          r.width + dx,
-          Math.min(width - r.x, ((height - r.y) * r.width) / r.height),
-          8,
-        );
-        setGhost({ ...r, width: w, height: (r.height * w) / r.width });
-      } else
-        setGhost({
-          ...r,
-          x: clamp(r.x + dx, width - r.width),
-          y: clamp(r.y + dy, height - r.height),
-        });
+      setGhost(
+        transform(r, g.handle ?? "move", dx, dy, width, height, fontFamily),
+      );
     } else if (
+      tool !== "table" &&
       tool !== "paragraph" &&
       tool !== "select" &&
       tool !== "text" &&
@@ -761,9 +859,21 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
       return;
     }
     if (ghost) {
-      commit(g.item ? ghost : { ...ghost, id: id() });
-      if (!g.item) setSelected(undefined);
-    } else if (g.item && !g.resize) edit(g.item);
+      if (
+        draft &&
+        g.handle &&
+        (ghost.kind === "text" || ghost.kind === "note")
+      ) {
+        setDraft(ghost);
+        input.current?.focus({ preventScroll: true });
+      } else {
+        commit(g.item ? ghost : { ...ghost, id: id() });
+        if (!g.item) {
+          if (ghost.kind === "rectangle") setTool("select");
+          else setSelected(undefined);
+        }
+      }
+    } else if (g.item && !g.handle) edit(g.item);
     else if (
       tool === "underline" ||
       tool === "highlight" ||
@@ -802,6 +912,19 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
   }
   function update(next: Item) {
     const r = next.kind === "text" ? measure(next, fontFamily) : next;
+    if (
+      !draft &&
+      r.kind === "text" &&
+      r.font !== "Custom" &&
+      textError(r.text)
+    ) {
+      setMessage("Choose a compatible font first.");
+      return;
+    }
+    if (!draft && r.y + r.height > height + 1) {
+      setMessage("This change would extend below the page.");
+      return;
+    }
     if (draft && (r.kind === "text" || r.kind === "note" || r.kind === "field"))
       setDraft(r);
     else commit(r);
@@ -832,7 +955,15 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
   const color = current && "color" in current ? current.color : marker;
   const canPaint = current
     ? "color" in current
-    : !["select", "pan", "text", "note", "paragraph", "redact"].includes(tool);
+    : ![
+        "select",
+        "table",
+        "pan",
+        "text",
+        "note",
+        "paragraph",
+        "redact",
+      ].includes(tool);
   const hint = tools.find((t) => t[0] === tool)![3];
   return (
     <div
@@ -862,6 +993,24 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
           e.target instanceof HTMLSelectElement
         )
           return;
+        if (
+          cmd &&
+          !draft &&
+          current &&
+          current.kind !== "field" &&
+          current.kind !== "embedded" &&
+          (key === "c" || key === "d")
+        ) {
+          e.preventDefault();
+          if (key === "d") paste(current);
+          else clipboard.current = current;
+          return;
+        }
+        if (cmd && !draft && key === "v" && clipboard.current) {
+          e.preventDefault();
+          paste(clipboard.current);
+          return;
+        }
         if (cmd && key === "z") {
           e.preventDefault();
           e.shiftKey ? redo() : undo();
@@ -885,7 +1034,8 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
         ) {
           e.preventDefault();
           const delta = e.shiftKey ? 10 : 1;
-          update({
+          const nudge = draft ? update : commit;
+          nudge({
             ...current,
             x: clamp(
               current.x +
@@ -1006,9 +1156,16 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
         </button>
       </div>
       <div className="ipe-row ipe-tools">
-        {tools.map(([key, label, Icon]) =>
-          button(Icon, label, () => choose(key), false, tool === key, true),
-        )}
+        {tools.map(([key, label, Icon]) => (
+          <div
+            key={key}
+            className={
+              ["highlight", "pen", "text"].includes(key) ? "ipe-divider" : ""
+            }
+          >
+            {button(Icon, label, () => choose(key), false, tool === key, true)}
+          </div>
+        ))}
         <i />
         {button(
           ImagePlus,
@@ -1154,8 +1311,21 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
         </div>
       )}
       <div className="ipe-row ipe-context">
+        {current?.kind === "table" && (
+          <TableControls table={current} onChange={updateTable} />
+        )}
         {current?.kind === "text" && (
           <>
+            {googleFonts || fontSources ? (
+              <FontPicker
+                value={current}
+                load={loadTypeface}
+                custom={!!fontData}
+                googleFonts={googleFonts}
+                fontSources={fontSources}
+                onChange={update}
+              />
+            ) : null}
             {button(
               WrapText,
               "Wrap text",
@@ -1196,24 +1366,26 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
                 />
               </label>
             )}
-            <select
-              aria-label="Font"
-              value={current.font}
-              onChange={(e) =>
-                update({
-                  ...current,
-                  font: e.target.value as TextRun["font"],
-                  ...(e.target.value === "Custom"
-                    ? { bold: false, italic: false }
-                    : {}),
-                })
-              }
-            >
-              <option>Helvetica</option>
-              <option>Times</option>
-              <option>Courier</option>
-              {fontData && <option>Custom</option>}
-            </select>
+            {!googleFonts && !fontSources && (
+              <select
+                aria-label="Font"
+                value={current.font}
+                onChange={(e) =>
+                  update({
+                    ...current,
+                    font: e.target.value as TextRun["font"],
+                    ...(e.target.value === "Custom"
+                      ? { bold: false, italic: false }
+                      : {}),
+                  })
+                }
+              >
+                <option>Helvetica</option>
+                <option>Times</option>
+                <option>Courier</option>
+                {fontData && <option>Custom</option>}
+              </select>
+            )}
             <input
               className="ipe-number"
               aria-label="Font size"
@@ -1240,6 +1412,27 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
               () => update({ ...current, italic: !current.italic }),
               current.font === "Custom",
               current.italic,
+            )}
+            <i />
+            {(
+              [
+                ["left", AlignLeft],
+                ["center", AlignCenter],
+                ["right", AlignRight],
+              ] as const
+            ).map(([align, Icon]) =>
+              button(
+                Icon,
+                "Align " + align,
+                () =>
+                  update({
+                    ...current,
+                    align,
+                    wrapWidth: current.wrapWidth || current.width,
+                  }),
+                false,
+                (current.align ?? "left") === align,
+              ),
             )}
           </>
         )}
@@ -1277,33 +1470,27 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
           <>
             {draft ? (
               <>
-                {button(Check, "Apply", finish, false, undefined, true)}
+                {button(
+                  Check,
+                  "Apply",
+                  () => finish(true),
+                  false,
+                  undefined,
+                  true,
+                )}
                 {button(X, "Cancel", clear)}
               </>
             ) : (
               current.kind !== "field" &&
               current.kind !== "embedded" &&
-              button(Copy, "Duplicate", () => {
-                const base = {
-                  ...current,
-                  id: id(),
-                  x: clamp(current.x + 12, width - current.width),
-                  y: clamp(current.y + 12, height - current.height),
-                };
-                commit(
-                  base.kind === "text"
-                    ? { ...base, original: undefined }
-                    : "annotation" in base
-                      ? { ...base, annotation: undefined }
-                      : base,
-                );
-              })
+              button(Copy, "Duplicate", () => paste(current))
             )}
             {current.kind !== "field"
               ? button(Trash2, "Delete", () => commit(current, true))
               : current.name}
-            {(current.kind === "image" || current.kind === "embedded") &&
-              "Drag the corner to resize."}
+            {current.kind === "table" && (
+              <span>Tab to advance · Paste a spreadsheet</span>
+            )}
           </>
         ) : (
           <span>{hint}</span>
@@ -1349,9 +1536,30 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
             }}
           >
             <canvas ref={canvas} />
+            {all.map(
+              (t) =>
+                t.kind === "table" && (
+                  <TableGrid
+                    key={t.id}
+                    table={t}
+                    scale={scale}
+                    edit={tool === "select" && !draft}
+                    select={() => setSelected(t.id)}
+                    change={updateTable}
+                    report={setMessage}
+                  />
+                ),
+            )}
+            {tool === "select" && current && current.kind !== "field" && (
+              <Handles item={ghost ?? current} scale={scale} />
+            )}
             {(tool === "select" || tool === "paragraph") &&
               layers
-                .filter((r) => tool === "select" || r.kind === "text")
+                .filter(
+                  (r) =>
+                    r.kind !== "table" &&
+                    (tool === "select" || r.kind === "text"),
+                )
                 .map((r) => (
                   <button
                     type="button"
@@ -1378,10 +1586,6 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
                     {r.kind === "note" && (
                       <StickyNote size="100%" color="#664c00" fill={r.color} />
                     )}
-                    {selected === r.id &&
-                      (r.kind === "image" || r.kind === "embedded") && (
-                        <span data-resize="true" />
-                      )}
                   </button>
                 ))}
             {ghost && (
@@ -1398,6 +1602,23 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
                         : "transparent",
                 }}
               >
+                {ghost.kind === "text" && (
+                  <div
+                    style={{
+                      fontFamily: family(ghost, fontFamily),
+                      color: ghost.color,
+                      fontSize: ghost.size * scale,
+                      fontWeight: ghost.bold ? "bold" : "normal",
+                      fontStyle: ghost.italic ? "italic" : "normal",
+                      textAlign: ghost.align,
+                      lineHeight: ghost.leading ?? 1.2,
+                      whiteSpace: "pre",
+                      background: "#ffffffee",
+                    }}
+                  >
+                    {ghost.lines?.join("\n") ?? ghost.text}
+                  </div>
+                )}
                 {ghost.kind === "pen" && (
                   <svg
                     width="100%"
@@ -1435,7 +1656,9 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
                   draft.kind === "text"
                     ? {
                         ...pos(draft),
+                        visibility: ghost ? "hidden" : "visible",
                         lineHeight: draft.leading ?? 1.2,
+                        textAlign: draft.align,
                         overflowWrap: "anywhere",
                         width: draft.wrapWidth
                           ? draft.wrapWidth * scale
@@ -1453,6 +1676,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
                     : draft.kind === "field"
                       ? {
                           ...pos(draft),
+                          visibility: ghost ? "hidden" : "visible",
                           fontSize: Math.min(18, draft.height * 0.72) * scale,
                         }
                       : {
@@ -1472,7 +1696,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
                     !e.nativeEvent.isComposing
                   ) {
                     e.preventDefault();
-                    finish();
+                    finish(true);
                     root.current?.focus({ preventScroll: true });
                   }
                 }}

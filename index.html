@@ -44,6 +44,36 @@
         font: inherit;
         cursor: pointer;
       }
+      header a {
+        color: #405573;
+        text-decoration: none;
+        font-weight: 500;
+        padding: 6px;
+      }
+      header a:hover {
+        text-decoration: underline;
+      }
+      header button:last-of-type {
+        color: #2548b8;
+        border-color: #bbcbf2;
+      }
+      @media (max-width: 660px) {
+        header a,
+        header span {
+          display: none;
+        }
+        header {
+          gap: 5px;
+        }
+        header strong {
+          font-size: 16px;
+          margin-right: auto;
+        }
+        header button {
+          font-size: 12px;
+          padding: 8px;
+        }
+      }
     </style>
   </head>
   <body>

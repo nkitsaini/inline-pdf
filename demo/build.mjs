@@ -30,6 +30,7 @@ await copyFile("node_modules/lucide-react/LICENSE", "demo-dist/LICENSE.lucide");
 await writeFile("demo-dist/.nojekyll", "");
 for (const [pkg, file] of Object.entries({
   react: "LICENSE",
+  harfbuzzjs: "LICENSE",
   "react-dom": "LICENSE",
   scheduler: "LICENSE",
   "pdf-lib": "LICENSE.md",

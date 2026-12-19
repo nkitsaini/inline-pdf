@@ -1,6 +1,6 @@
 {
   "name": "inline-pdf-editor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
   "files": [
@@ -13,7 +13,11 @@
       "import": "./dist/index.js"
     },
     "./style.css": "./dist/style.css",
-    "./pdfium.wasm": "./dist/pdfium.wasm"
+    "./pdfium.wasm": "./dist/pdfium.wasm",
+    "./auto": {
+      "types": "./dist/auto.d.ts",
+      "import": "./dist/auto.js"
+    }
   },
   "scripts": {
     "dev": "vite",
@@ -30,7 +34,9 @@
   },
   "dependencies": {
     "@embedpdf/pdfium": "2.15.1",
+    "@expo-google-fonts/font-directory": "^0.4.95",
     "@types/emscripten": "^1.41.6",
+    "harfbuzzjs": "^1.6.4",
     "lucide-react": "^1.94.0"
   },
   "devDependencies": {
@@ -48,6 +54,13 @@
   },
   "description": "React component for editing PDF content, annotations and pages in the browser",
   "sideEffects": [
-    "**/*.css"
-  ]
+    "**/*.css",
+    "./dist/auto.js"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nkitsaini/inline-pdf.git"
+  },
+  "homepage": "https://nkitsaini.github.io/inline-pdf/",
+  "types": "./dist/index.d.ts"
 }

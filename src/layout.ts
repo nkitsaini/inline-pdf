@@ -61,6 +61,7 @@ export function paragraph(
         (r.lines?.length ?? 0) <= 1 &&
         !r.text.includes("\n") &&
         r.font === anchor.font &&
+        r.typeface === anchor.typeface &&
         r.bold === anchor.bold &&
         r.italic === anchor.italic &&
         r.color === anchor.color &&

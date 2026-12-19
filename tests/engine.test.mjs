@@ -299,3 +299,59 @@ test("redact on rotated page and reject image-only areas", async () => {
   assert.equal(engine.render(out, 1, [], 1).runs.length, 0);
   assert.equal(engine.render(out, 0, [], 1).runs.length, 3);
 });
+
+test("built-in WebAssembly opens a file with no URL or fetch", async () => {
+  const auto = await createEngine("");
+  const src = await sample();
+  assert.equal(auto.render(src, 0, [], 1).runs.length, 3);
+});
+test(
+  "moving an embedded run keeps its font and Unicode mapping",
+  { skip: !process.env.TEST_TTF },
+  async () => {
+    const data = fs.readFileSync(process.env.TEST_TTF);
+    const custom = await createEngine(
+      fs.readFileSync("dist/pdfium.wasm").buffer,
+      data,
+    );
+    const src = await sample();
+    const run = engine.render(src, 0, [], 1).runs[0];
+    const original = custom.save(src, {
+      0: [{ ...run, text: "Ελλάδα", font: "Custom" }],
+    });
+    const greek = engine
+      .render(original, 0, [], 1)
+      .runs.find((r) => r.text === "Ελλάδα");
+    const shifted = engine.save(original, {
+      0: [{ ...greek, x: greek.x + 30 }],
+    });
+    const result = engine
+      .render(shifted, 0, [], 1)
+      .runs.find((r) => r.text === "Ελλάδα");
+    assert.equal(result.x, greek.x + 30);
+  },
+);
+test(
+  "subset embedded font across pages retains all used characters",
+  { skip: !process.env.TEST_TTF },
+  async () => {
+    const { loadSubsetter, subset } = await import("../dist/subset.js");
+    const hb = await loadSubsetter();
+    const data = fs.readFileSync(process.env.TEST_TTF);
+    const typeface = { data, subset: (text) => subset(hb, data, text) };
+    const src = await sample();
+    const base = {
+      ...engine.render(src, 0, [], 1).runs[0],
+      original: undefined,
+      typeface,
+      font: "Custom",
+    };
+    const result = engine.save(src, {
+      0: [{ ...base, text: "ABC" }],
+      1: [{ ...base, text: "XYZ" }],
+    });
+    assert(result.length < data.length);
+    assert(engine.render(result, 0, [], 1).runs.some((r) => r.text === "ABC"));
+    assert.equal(engine.render(result, 1, [], 1).runs[0].text, "XYZ");
+  },
+);

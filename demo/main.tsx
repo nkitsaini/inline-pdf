@@ -1,7 +1,6 @@
 import { StrictMode, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
-import wasmUrl from "@embedpdf/pdfium/pdfium.wasm?url";
 import { PdfEditor } from "../src/index.js";
 import "../src/style.css";
 async function sample() {
@@ -83,11 +82,43 @@ function App({ example }: { example: Uint8Array }) {
   const [src, setSrc] = useState<File | Uint8Array>(example);
   const file = useRef<HTMLInputElement>(null);
   const dirty = useRef(false);
+  const [blank, setBlank] = useState(false);
+  function show(next: File | Uint8Array, isBlank = false) {
+    if (!dirty.current || confirm("Discard unsaved changes?")) {
+      setSrc(next);
+      setBlank(isBlank);
+    }
+  }
   return (
     <>
       <header>
         <strong>Inline PDF</strong>
-        <span>{src instanceof File ? src.name : "Garden proposal.pdf"}</span>
+        <span>
+          {src instanceof File
+            ? src.name
+            : blank
+              ? "Untitled.pdf"
+              : "Garden proposal.pdf"}
+        </span>
+        <a
+          href="https://github.com/nkitsaini/inline-pdf"
+          target="_blank"
+          rel="noreferrer"
+        >
+          GitHub
+        </a>
+        {src !== example && (
+          <button onClick={() => show(example)}>Sample</button>
+        )}
+        <button
+          onClick={async () => {
+            const doc = await PDFDocument.create();
+            doc.addPage([612, 792]);
+            show(await doc.save(), true);
+          }}
+        >
+          New PDF
+        </button>
         <button onClick={() => file.current?.click()}>Open PDF</button>
         <input
           ref={file}
@@ -97,14 +128,20 @@ function App({ example }: { example: Uint8Array }) {
           onChange={(e) => {
             const f = e.target.files?.[0];
             e.target.value = "";
-            if (f && (!dirty.current || confirm("Discard unsaved changes?")))
-              setSrc(f);
+            if (f) show(f);
           }}
         />
       </header>
       <PdfEditor
         src={src}
-        wasmUrl={wasmUrl}
+        fileName={
+          src instanceof File
+            ? src.name.replace(/\.pdf$/i, "") + "-edited.pdf"
+            : blank
+              ? "untitled.pdf"
+              : "garden-proposal.pdf"
+        }
+        googleFonts
         onChange={(v) => (dirty.current = v)}
         style={{ height: "calc(100dvh - 86px)" }}
       />

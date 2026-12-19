@@ -4,49 +4,47 @@
 
 An embeddable React editor for browser-based PDF editing. Click a line to replace its text, move an image, highlight a passage, fill a field, arrange pages and download a PDF. The editor uses PDFium WebAssembly locally. It does not upload your document.
 
-## Try the demo
-
-Use Node.js 22.13+ and npm. Run these commands in the repository.
+## Install
 
 ```sh
-npm ci
-npm run dev
+npm install inline-pdf-editor
 ```
 
-The demo generates a two-page example in memory. Use **Open PDF** to try another document.
-
-## Add it to a React app
-
-This package is built from source. Run `npm pack` in this checkout after installing dependencies. Install the resulting tarball in your React 18 or 19 project.
+You can also install the [GitHub release](https://github.com/nkitsaini/inline-pdf/releases/tag/v0.2.0) directly.
 
 ```sh
-npm install ./inline-pdf-editor-0.1.0.tgz
+npm install https://github.com/nkitsaini/inline-pdf/releases/download/v0.2.0/inline-pdf-editor-0.2.0.tgz
 ```
 
-In Vite, import the WebAssembly asset as a URL.
+## React quick start
 
 ```tsx
-import { PdfEditor, type PdfEditorHandle } from "inline-pdf-editor";
-import "inline-pdf-editor/style.css";
-import wasmUrl from "inline-pdf-editor/pdfium.wasm?url";
-import { useRef } from "react";
+import { PdfEditor } from "inline-pdf-editor/auto";
 
 export function Document({ file }: { file: File }) {
-  const editor = useRef<PdfEditorHandle>(null);
-  return (
-    <PdfEditor
-      ref={editor}
-      src={file}
-      wasmUrl={wasmUrl}
-      fileName="reviewed.pdf"
-      style={{ height: "85vh" }}
-      onError={console.error}
-    />
-  );
+  return <PdfEditor src={file} googleFonts style={{ height: "85vh" }} />;
 }
 ```
 
-With other bundlers, copy `node_modules/inline-pdf-editor/dist/pdfium.wasm` to your public directory and omit `wasmUrl` if served at `/pdfium.wasm`. Keep the binary and package versions together. Render the component on the client.
+Use a client component with React 18+ and a bundler that supports ESM and CSS. The `/auto` entry loads the CSS. The PDF engine loads on demand from the installed package. No asset copying, CDN, API key or WASM plugin is needed. If your framework requires a separate global stylesheet, import `PdfEditor` from `inline-pdf-editor` and import `inline-pdf-editor/style.css` in your app entry.
+
+## Font choices
+
+Click a text run and open **Choose font**. Search for a family, preview it on the current text, choose a weight or italic variant, then select **Use font**. Apply the text edit to keep it.
+
+- Omit `googleFonts` to use the built-in PDF fonts without external font requests.
+- Pass `googleFonts` to enable the bundled catalog of TrueType families or `googleFonts={["Inter", "Lato", "Poppins"]}` to restrict it. The catalog snapshot comes from `@expo-google-fonts/font-directory`. Updating that dependency refreshes the catalog. Four OTF-only icon families are excluded in this release.
+- Previewing a Google font requests its static file from `fonts.gstatic.com`. The request uses the font URL alone. The editor caches downloaded files and embeds selected styles on export, subsetting Google Fonts when possible. Your document and preview text stay in the browser.
+- To use local files instead, supply your own static TTF URLs. Use variant names such as `regular`, `italic`, `700`, and `700italic`. Font licenses and glyph coverage vary.
+
+```tsx
+<PdfEditor
+  src={file}
+  fontSources={{
+    Studio: { regular: "/fonts/studio.ttf", 700: "/fonts/studio-bold.ttf" },
+  }}
+/>
+```
 
 ## Controls
 
@@ -54,7 +52,8 @@ With other bundlers, copy `node_modules/inline-pdf-editor/dist/pdfium.wasm` to y
 - **Wrap text** breaks text at words within the width in PDF points. Change Width to reflow a block. Shift+Enter preserves a hard break. The editor keeps the unwrapped text while you work.
 - **Paragraph** groups nearby text with matching style and aligned left edges. Check the grouped text before applying. Adjust the width to reflow within that block or press Escape to keep the original objects. The edit is one undo step. Unrelated objects stay in place.
 - **Digital signatures** trigger a warning. Expand it for the reported reason and PDF timestamp when present. This detects signature contents, without checking validity, trust or signer identity.
-- **Drag** to move an object. Click an image and drag its corner to resize. Alt-click to reach an item underneath. Use Tab to focus items, arrows to nudge and Delete to remove. Shift increases the nudge distance.
+- **Table** inserts an editable grid. Type directly into cells, use Tab to advance or Enter to move down, and paste a tab-separated range from a spreadsheet. Add or remove the last row or column, style the header and adjust the size or border color. Tables use Helvetica and expand vertically to wrap text. Export writes vector borders and selectable text. Reopening gives individual runs and lines. Existing PDFs do not carry the editor’s table model.
+- **Drag** to move an object. Use the top grip to move text while typing and the side handles to adjust wrapping. Drag corner handles to resize images, tables, boxes or marks. Choose left, center or right alignment for text. Ctrl/Cmd+C and Ctrl/Cmd+V copy selected objects between pages within this editor. Ctrl/Cmd+D duplicates. Form fields and existing embedded images are excluded. Alt-click to reach an item underneath. Use Tab to focus items, arrows to nudge and Delete to remove. Shift increases the nudge distance.
 - **Text** and **Comment** place new content. **Highlight**, **Underline** and **Strikeout** work by clicking a text run or dragging a region. **Draw** and **Box** create vector paths.
 - **Redact** removes page text and paints a black rectangle. Click a run or drag across the middle of the letters. Undo restores the previous PDF. This operation commits other pending changes into the document. **Basic text removal is unsuitable for confidential information.** Images, annotations, form fields, hidden text, metadata and unused objects may remain.
 - **Image** inserts PNG, JPEG or WebP files. **Sign** opens a signature pad. The signature is a transparent image.
@@ -68,7 +67,9 @@ With other bundlers, copy `node_modules/inline-pdf-editor/dist/pdfium.wasm` to y
 | Prop                 | Behavior                                                                                                                                             |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src`                | Required URL string, File, Blob, Uint8Array or ArrayBuffer. Cross-origin URLs require CORS. Keep the value stable. Changing the source resets edits. |
-| `wasmUrl`            | URL of the matching PDFium binary. Defaults to `/pdfium.wasm`.                                                                                       |
+| `wasmUrl`            | Optional override URL for a matching PDFium binary. The default loads the bundled binary.                                                            |
+| `googleFonts`        | Optional boolean or list of family names. Disabled by default.                                                                                       |
+| `fontSources`        | Map of self-hosted font families and their TrueType variant URLs.                                                                                    |
 | `fontData`           | Optional stable Uint8Array containing a TrueType font you can embed. Select Custom to use it. Changing this prop reloads the editor.                 |
 | `initialPage`        | One-based page number, defaults to 1.                                                                                                                |
 | `fileName`           | Download name, defaults to `edited.pdf`.                                                                                                             |
@@ -79,7 +80,7 @@ With other bundlers, copy `node_modules/inline-pdf-editor/dist/pdfium.wasm` to y
 
 Use `onSignaturesDetected(signatures)` to receive the list when a document loads, or call `ref.current?.getSignatures()` after loading. Each `SignatureInfo` has `reason` and `time` strings, empty when missing. Drawn signatures are images and do not trigger detection.
 
-The forwarded ref provides `exportPdf(): Uint8Array`, `goToPage(number)`, `undo()`, `redo()` and `setTool(tool)`. The ref becomes available after loading. Export includes the current draft and can throw on unsupported text or invalid input. It leaves the dirty state unchanged. The exported `Tool` union covers select, paragraph, pan, text, note, highlight, underline, strikeout, rectangle, pen and redact.
+The forwarded ref provides `exportPdf(): Uint8Array`, `goToPage(number)`, `undo()`, `redo()` and `setTool(tool)`. The ref becomes available after loading. Export includes the current draft and can throw on unsupported text or invalid input. It leaves the dirty state unchanged. The exported `Tool` union covers select, paragraph, pan, text, table, note, highlight, underline, strikeout, rectangle, pen and redact.
 
 ## Boundaries
 
@@ -91,11 +92,13 @@ The forwarded ref provides `exportPdf(): Uint8Array`, `goToPage(number)`, `undo(
 
 ## Demo build
 
+Use Node.js 22.13+ and run `npm ci`, then `npm run dev`. The demo includes a sample, a new blank document option and a file picker.
+
 Run `npm run build:demo` to generate a static site in `demo-dist/`. On each push to `main`, the [Publish demo workflow](https://github.com/nkitsaini/inline-pdf/actions/workflows/pages.yml) type-checks the project, runs the engine tests, builds the demo and deploys it to GitHub Pages. To redeploy manually, choose **Run workflow** on `main` in GitHub Actions.
 
 ## Checks
 
-`npm run check` type-checks the library and demo. `npm test` builds the package and runs PDF round-trip tests. Set `TEST_TTF` to a Greek-capable TrueType file to include the optional font test. For the browser workflow, run `npx playwright-core install chromium` or set `CHROMIUM_PATH` to a local browser executable, then run `npm run test:browser`.
+`npm run check` type-checks the library and demo. `npm test` builds the package and runs PDF round-trip tests. Set `TEST_TTF` to a Greek-capable TrueType file to include the optional font test. For the browser workflow, run `npx playwright-core install chromium` or set `CHROMIUM_PATH` to a local browser executable, then run `npm run test:browser`. Set `TEST_GOOGLE_FONTS=1` to also check live font downloads and multi-font embedding.
 
 ## License
 

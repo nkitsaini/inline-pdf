@@ -2,7 +2,17 @@ import { init, type WrappedPdfiumModule } from "@embedpdf/pdfium";
 
 export type Point = { x: number; y: number };
 export type Box = Point & { width: number; height: number };
+export type Typeface = {
+  css: string;
+  family: string;
+  variant: string;
+  data: Uint8Array;
+  subset?: (text: string) => Uint8Array;
+};
 export type TextRun = Box & {
+  typeface?: Typeface;
+  align?: "left" | "center" | "right";
+  offsets?: number[];
   id: string;
   kind: "text";
   original?: number;
@@ -53,7 +63,19 @@ export type Field = Box & {
   annotation: number;
   checkedValue?: string;
 };
-export type Item = TextRun | Mark | Picture | Note | Field | ExistingImage;
+export type TableItem = Box & {
+  kind: "table";
+  id: string;
+  cells: string[][];
+  lines: string[][][];
+  rows: number[];
+  size: number;
+  color: string;
+  header: boolean;
+  minHeight: number;
+};
+export type Item =
+  TableItem | TextRun | Mark | Picture | Note | Field | ExistingImage;
 export type PageAction =
   "left" | "right" | "previous" | "next" | "blank" | "remove" | Uint8Array;
 export type Change =
@@ -75,12 +97,14 @@ export type PageView = {
 const engines = new Map<string, Promise<WrappedPdfiumModule>>();
 async function load(src: string | ArrayBuffer) {
   const wasmBinary =
-    typeof src === "string"
-      ? await fetch(src).then((r) => {
-          if (!r.ok) throw Error("Cannot load PDFium from " + src);
-          return r.arrayBuffer();
-        })
-      : src;
+    src === ""
+      ? await (await import("./pdfiumBinary.js")).default()
+      : typeof src === "string"
+        ? await fetch(src).then((r) => {
+            if (!r.ok) throw Error("Cannot load PDFium from " + src);
+            return r.arrayBuffer();
+          })
+        : src;
   const m = await init({ wasmBinary });
   m.PDFiumExt_Init();
   return m;
@@ -552,7 +576,143 @@ export async function createEngine(
     });
     return list;
   }
-  function apply(doc: number, p: number, g: Geometry, changes: Change[]) {
+  function drawTable(doc: number, p: number, g: Geometry, table: TableItem) {
+    const w = table.width / table.cells[0].length;
+    let y = table.y;
+    table.lines.forEach((row, i) => {
+      const h = table.rows[i];
+      row.forEach((lines, j) => {
+        const x = table.x + j * w;
+        const a = g.pdf(x, y),
+          b = g.pdf(x + w, y + h);
+        const rect = m.FPDFPageObj_CreateNewRect(
+          Math.min(a[0], b[0]),
+          Math.min(a[1], b[1]),
+          Math.abs(a[0] - b[0]),
+          Math.abs(a[1] - b[1]),
+        );
+        const heading = table.header && i === 0;
+        insert(p, rect, () => {
+          check(
+            m.FPDFPageObj_SetFillColor(
+              rect,
+              ...rgb(heading ? "#e9eef8" : "#ffffff"),
+              255,
+            ),
+          );
+          check(m.FPDFPageObj_SetStrokeColor(rect, ...rgb(table.color), 255));
+          check(m.FPDFPageObj_SetStrokeWidth(rect, 0.75));
+          check(m.FPDFPath_SetDrawMode(rect, 2, true));
+        });
+        lines.forEach((text, k) => {
+          if (text)
+            addText(
+              doc,
+              p,
+              g,
+              {
+                kind: "text",
+                id: "",
+                text,
+                x: x + 5,
+                y: y + 5 + k * table.size * 1.2,
+                width: w - 10,
+                height: h - 10,
+                font: "Helvetica",
+                size: table.size,
+                color: "#172b48",
+                bold: heading,
+                italic: false,
+              },
+              0,
+            );
+        });
+      });
+      y += h;
+    });
+  }
+  // PDFium handles are scoped to a document. Reuse one embedded font per
+  // variant across every page in an export, then release the handles.
+  function withFonts<T>(
+    doc: number,
+    fn: (font: (r: TextRun) => number) => T,
+    edits?: Edits,
+  ) {
+    const fonts = new Map<Uint8Array, number>();
+    const usage = new Map<Uint8Array, string>();
+    if (edits)
+      for (const change of Object.values(edits).flat()) {
+        if (change.kind === "text" && change.typeface?.subset) {
+          const key = change.typeface.data;
+          usage.set(key, (usage.get(key) ?? "") + change.text);
+        }
+      }
+    try {
+      return fn((r) => {
+        if (r.font !== "Custom") return 0;
+        const data = check(
+          r.typeface?.data ?? customFont,
+          "Supply a TrueType font for custom text",
+        );
+        const existing = fonts.get(data);
+        if (existing) return existing;
+        const file =
+          usage.has(data) && r.typeface?.subset
+            ? r.typeface.subset(usage.get(data)!)
+            : data;
+        const font = buffer(file.length, (q) => {
+          heap.HEAPU8.set(file, q);
+          return check(
+            m.FPDFText_LoadFont(doc, q, file.length, 2, true),
+            "Cannot load custom TrueType font",
+          );
+        });
+        fonts.set(data, font);
+        return font;
+      });
+    } finally {
+      for (const font of fonts.values()) m.FPDFFont_Close(font);
+    }
+  }
+  function apply(
+    doc: number,
+    p: number,
+    g: Geometry,
+    changes: Change[],
+    font: (r: TextRun) => number,
+  ) {
+    // A translation alone must preserve embedded glyphs, spacing and style.
+    // Only replace a run when its content or formatting actually changed.
+    const moved = new Set<TextRun>();
+    const candidates = changes.filter(
+      (r): r is TextRun =>
+        r.kind === "text" &&
+        r.original !== undefined &&
+        !r.typeface &&
+        !r.align &&
+        !r.lines,
+    );
+    if (candidates.length) {
+      const originals = new Map(runs(p, g).map((r) => [r.original, r]));
+      for (const r of candidates) {
+        const orig = originals.get(r.original);
+        if (
+          !orig ||
+          r.text !== orig.text ||
+          r.font !== orig.font ||
+          r.size !== orig.size ||
+          r.italic !== orig.italic ||
+          r.bold !== orig.bold ||
+          r.color !== orig.color
+        )
+          continue;
+        const obj = check(m.FPDFPage_GetObject(p, r.original!));
+        const [x, y] = g.pdf(r.x, r.y),
+          [ox, oy] = g.pdf(orig.x, orig.y);
+        m.FPDFPageObj_Transform(obj, 1, 0, 0, 1, x - ox, y - oy);
+        moved.add(r);
+      }
+    }
     const removedAnnotations: number[] = [];
     for (const item of changes) {
       if (item.kind === "field") {
@@ -591,7 +751,10 @@ export async function createEngine(
       );
     }
     const remove = changes.flatMap((r) =>
-      r.kind !== "embedded" && "original" in r && r.original !== undefined
+      !(r.kind === "text" && moved.has(r)) &&
+      r.kind !== "embedded" &&
+      "original" in r &&
+      r.original !== undefined
         ? [r.original]
         : [],
     );
@@ -603,46 +766,41 @@ export async function createEngine(
       );
       m.FPDFPageObj_Destroy(obj);
     }
-    let font = 0;
-    if (changes.some((c) => c.kind === "text" && c.font === "Custom")) {
-      const data = check(customFont, "Supply a TrueType font for custom text");
-      font = buffer(data.length, (q) => {
-        heap.HEAPU8.set(data, q);
-        return check(
-          m.FPDFText_LoadFont(doc, q, data.length, 2, true),
-          "Cannot load custom TrueType font",
-        );
-      });
+    for (const r of changes) {
+      if (r.kind === "text" && moved.has(r)) continue;
+      if (r.kind === "text")
+        (r.lines ?? r.text.split("\n")).forEach((text, i) => {
+          if (text)
+            addText(
+              doc,
+              p,
+              g,
+              {
+                ...r,
+                text,
+                x: r.x + (r.offsets?.[i] ?? 0),
+                y: r.y + (r.leading ?? 1.2) * r.size * i,
+              },
+              font(r),
+            );
+        });
+      else if (r.kind === "table") drawTable(doc, p, g, r);
+      else if (r.kind === "image") picture(doc, p, g, r);
+      else if (r.kind === "note") note(p, g, r);
+      else if (
+        r.kind !== "delete" &&
+        r.kind !== "field" &&
+        r.kind !== "embedded"
+      )
+        mark(p, g, r);
     }
-    try {
-      for (const r of changes) {
-        if (r.kind === "text")
-          (r.lines ?? r.text.split("\n")).forEach((text, i) => {
-            if (text)
-              addText(
-                doc,
-                p,
-                g,
-                { ...r, text, y: r.y + (r.leading ?? 1.2) * r.size * i },
-                font,
-              );
-          });
-        else if (r.kind === "image") picture(doc, p, g, r);
-        else if (r.kind === "note") note(p, g, r);
-        else if (
-          r.kind !== "delete" &&
-          r.kind !== "field" &&
-          r.kind !== "embedded"
-        )
-          mark(p, g, r);
-      }
-    } finally {
-      if (font) m.FPDFFont_Close(font);
-    }
+
     if (
       remove.length ||
       changes.some((c) =>
-        ["pen", "rectangle", "text", "image", "embedded"].includes(c.kind),
+        ["pen", "rectangle", "text", "table", "image", "embedded"].includes(
+          c.kind,
+        ),
       )
     )
       check(m.FPDFPage_GenerateContent(p), "Cannot write page content");
@@ -673,7 +831,7 @@ export async function createEngine(
       page(doc, index, (p, g) => {
         const original = runs(p, g),
           existing = [...embedded(p, g), ...annotations(p, g)];
-        apply(doc, p, g, changes);
+        withFonts(doc, (font) => apply(doc, p, g, changes, font));
         const { width, height } = g;
         const zoom = Math.min(
           scale,
@@ -710,12 +868,18 @@ export async function createEngine(
   function save(bytes: Uint8Array, edits: Edits) {
     if (!Object.values(edits).some((c) => c.length))
       return new Uint8Array(bytes);
-    return document(bytes, (doc) => {
-      for (const [index, changes] of Object.entries(edits))
-        if (changes.length)
-          page(doc, +index, (p, g) => apply(doc, p, g, changes));
-      return serialize(doc);
-    });
+    return document(bytes, (doc) =>
+      withFonts(
+        doc,
+        (font) => {
+          for (const [index, changes] of Object.entries(edits))
+            if (changes.length)
+              page(doc, +index, (p, g) => apply(doc, p, g, changes, font));
+          return serialize(doc);
+        },
+        edits,
+      ),
+    );
   }
   function serialize(doc: number) {
     const writer = check(m.PDFiumExt_OpenFileWriter());

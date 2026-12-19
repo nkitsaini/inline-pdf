@@ -57,7 +57,7 @@ export function items(original: Item[], changes: Change[]): Item[] {
   ];
 }
 export function family(t: TextRun, custom: string) {
-  if (t.font === "Custom") return custom;
+  if (t.font === "Custom") return t.typeface?.css ?? custom;
   return t.font === "Helvetica"
     ? "Arial, sans-serif"
     : t.font === "Times"
@@ -82,6 +82,16 @@ export function measure(t: TextRun, custom: string) {
   return {
     ...t,
     lines: t.wrapWidth ? lines : undefined,
+    offsets:
+      t.align && t.align !== "left"
+        ? lines.map((l) =>
+            Math.max(
+              0,
+              ((t.wrapWidth || width) - ctx.measureText(l).width) /
+                (t.align === "center" ? 2 : 1),
+            ),
+          )
+        : undefined,
     width: t.wrapWidth || width,
     height: t.size * (1.1 + (lines.length - 1) * (t.leading ?? 1.2)),
   };
