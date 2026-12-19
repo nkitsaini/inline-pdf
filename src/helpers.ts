@@ -1,3 +1,4 @@
+import { wrapLines } from "./layout.js";
 import type { Box, Change, Edits, Item, Point, TextRun } from "./engine.js";
 
 export type Snapshot = { bytes: Uint8Array; edits: Edits };
@@ -23,7 +24,17 @@ export function changed(
   item: Item,
   remove = false,
 ): Snapshot {
-  const list = (state.edits[index] ?? []).filter((r) => r.id !== item.id);
+  const sources = item.kind === "text" ? item.sources : undefined;
+  const ids = new Set(sources?.map((s) => s.id) ?? [item.id]);
+  const list = (state.edits[index] ?? []).filter((r) => !ids.has(r.id));
+  if (sources && item.kind === "text") {
+    for (const source of sources) {
+      if (source.id !== item.id && source.original !== undefined)
+        list.push({ kind: "delete", original: source.original, id: source.id });
+    }
+    const { sources: _, ...single } = item;
+    item = single;
+  }
   if (!remove) list.push(item);
   else if (
     (item.kind === "text" || item.kind === "embedded") &&
@@ -57,12 +68,19 @@ export function measure(t: TextRun, custom: string) {
     t.size + "px",
     family(t, custom),
   ].join(" ");
-  const lines = t.text.split("\n");
+  const lines = t.wrapWidth
+    ? wrapLines(t.text, t.wrapWidth, (s) => ctx.measureText(s).width)
+    : t.text.split("\n");
   const width = lines.reduce(
     (w, l) => Math.max(w, ctx.measureText(l).width),
     t.size * 0.35,
   );
-  return { ...t, width, height: t.size * (lines.length * 1.2 - 0.1) };
+  return {
+    ...t,
+    lines: t.wrapWidth ? lines : undefined,
+    width: t.wrapWidth || width,
+    height: t.size * (1.1 + (lines.length - 1) * (t.leading ?? 1.2)),
+  };
 }
 export function download(bytes: Uint8Array, name: string) {
   const url = URL.createObjectURL(

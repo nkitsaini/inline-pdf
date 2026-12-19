@@ -187,3 +187,69 @@ test("extract page, reject invalid documents, preserve unchanged bytes", async (
   assert.equal(engine.render(page, 0, [], 1).count, 1);
   assert.throws(() => engine.organize(page, 0, "remove"));
 });
+
+import { paragraph, wrapLines } from "../dist/layout.js";
+import { changed } from "../dist/helpers.js";
+import { signatureFixture } from "./signature.mjs";
+
+test("detect embedded signatures without counting blank fields", async () => {
+  assert.deepEqual(
+    engine.render(await signatureFixture(), 0, [], 1).signatures,
+    [{ reason: "Review", time: "D:20250102120000Z" }],
+  );
+  assert.deepEqual(
+    engine.render(await signatureFixture(true), 0, [], 1).signatures,
+    [],
+  );
+  assert.deepEqual(engine.render(await sample(), 0, [], 1).signatures, []);
+});
+
+test("wrapping preserves hard breaks and splits oversized words", () => {
+  const measure = (s) => s.length;
+  assert.deepEqual(wrapLines("one two three\n\nabcdefghi", 7, measure), [
+    "one two",
+    "three",
+    "",
+    "abcdefg",
+    "hi",
+  ]);
+  assert.deepEqual(wrapLines("one two three", 20, measure), ["one two three"]);
+  assert.deepEqual(wrapLines("a\u0301bc", 2, measure), ["a\u0301", "bc"]);
+});
+
+test("group compatible fragments and lines, keep adjacent columns and remove all originals during export", async () => {
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage();
+  for (const [text, x, y] of [
+    ["First", 30, 500],
+    ["line", 56, 500],
+    ["Second line", 30, 484],
+    ["Next column", 270, 500],
+    ["New paragraph", 30, 440],
+  ]) {
+    page.drawText(text, { x, y, size: 12 });
+  }
+  const src = await pdf.save();
+  const view = engine.render(src, 0, [], 1);
+  const group = paragraph(view.runs[2], view.runs, view.width);
+  assert.equal(group.text, "First line Second line");
+  assert.equal(group.sources.length, 3);
+  const updates = changed({ bytes: src, edits: {} }, 0, {
+    ...group,
+    text: "New words",
+    lines: ["New", "words"],
+  });
+  const out = engine.save(src, updates.edits);
+  const result = engine.render(out, 0, [], 1).runs;
+  assert.deepEqual(result.map((r) => r.text).sort(), [
+    "New",
+    "New paragraph",
+    "Next column",
+    "words",
+  ]);
+  assert.equal(
+    result.find((r) => r.text === "words").y -
+      result.find((r) => r.text === "New").y,
+    16,
+  );
+});

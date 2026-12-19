@@ -21,7 +21,8 @@
     "check": "tsc --noEmit",
     "test": "npm run build && node tests/engine.test.mjs",
     "test:browser": "node tests/browser.mjs",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "build:demo": "node demo/build.mjs"
   },
   "peerDependencies": {
     "react": ">=18",

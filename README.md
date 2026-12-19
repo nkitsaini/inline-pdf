@@ -1,5 +1,7 @@
 # Inline PDF
 
+**[Try the live demo](https://nkitsaini.github.io/inline-pdf/)** · No installation or account required. Choose **Paragraph** and click the first line under Overview to edit both lines together.
+
 An embeddable React editor for browser-based PDF editing. Click a line to replace its text, move an image, highlight a passage, fill a field, arrange pages and download a PDF. The editor uses PDFium WebAssembly locally. It does not upload your document.
 
 ## Try the demo
@@ -49,6 +51,9 @@ With other bundlers, copy `node_modules/inline-pdf-editor/dist/pdfium.wasm` to y
 ## Controls
 
 - **Edit** opens a text run or note. Enter applies, Shift+Enter adds a line, Escape cancels. Clear the text and apply to delete it. Use the contextual toolbar to change typeface, size, weight, slant and color.
+- **Wrap text** breaks text at words within the width in PDF points. Change Width to reflow a block. Shift+Enter preserves a hard break. The editor keeps the unwrapped text while you work.
+- **Paragraph** groups nearby text with matching style and aligned left edges. Check the grouped text before applying. Adjust the width to reflow within that block or press Escape to keep the original objects. The edit is one undo step. Unrelated objects stay in place.
+- **Digital signatures** trigger a warning. Expand it for the reported reason and PDF timestamp when present. This detects signature contents, without checking validity, trust or signer identity.
 - **Drag** to move an object. Click an image and drag its corner to resize. Alt-click to reach an item underneath. Use Tab to focus items, arrows to nudge and Delete to remove. Shift increases the nudge distance.
 - **Text** and **Comment** place new content. **Highlight**, **Underline** and **Strikeout** work by clicking a text run or dragging a region. **Draw** and **Box** create vector paths.
 - **Image** inserts PNG, JPEG or WebP files. **Sign** opens a signature pad. The signature is a transparent image.
@@ -71,15 +76,21 @@ With other bundlers, copy `node_modules/inline-pdf-editor/dist/pdfium.wasm` to y
 | `onError(error)`     | Reports loading, editing or saving failures.                                                                                                         |
 | `className`, `style` | Root element customization. Override `--ipe-accent` in CSS to change the accent color.                                                               |
 
-The forwarded ref provides `exportPdf(): Uint8Array`, `goToPage(number)`, `undo()`, `redo()` and `setTool(tool)`. The ref becomes available after loading. Export includes the current draft and can throw on unsupported text or invalid input. It leaves the dirty state unchanged. The exported `Tool` union covers select, pan, text, note, highlight, underline, strikeout, rectangle and pen.
+Use `onSignaturesDetected(signatures)` to receive the list when a document loads, or call `ref.current?.getSignatures()` after loading. Each `SignatureInfo` has `reason` and `time` strings, empty when missing. Drawn signatures are images and do not trigger detection.
+
+The forwarded ref provides `exportPdf(): Uint8Array`, `goToPage(number)`, `undo()`, `redo()` and `setTool(tool)`. The ref becomes available after loading. Export includes the current draft and can throw on unsupported text or invalid input. It leaves the dirty state unchanged. The exported `Tool` union covers select, paragraph, pan, text, note, highlight, underline, strikeout, rectangle and pen.
 
 ## Boundaries
 
-- PDFium removes the original page text object and inserts replacement text at its baseline. A sentence may be split into multiple objects. Editing supports horizontal top-level runs. Nested graphics, rotated or skewed runs, scanned text and some unusual encodings may be unavailable. There is no OCR, paragraph reconstruction or automatic reflow around neighboring objects.
+- PDFium removes the original page text object and inserts replacement text at its baseline. A sentence may be split into multiple objects. Editing supports horizontal top-level runs. Nested graphics, rotated or skewed runs, scanned text and some unusual encodings may be unavailable. Paragraph grouping is heuristic. It can miss lines or join unrelated ones. There is no OCR, automatic flow onto another page or reflow around neighboring objects.
 - Built-in editing uses Helvetica, Times or Courier styles and a Western European character set. Replacement metrics, spacing, paint order and typography can differ. A custom font must contain the glyphs you need. Complex script shaping and bidirectional layout are unsupported. Check the output for overflow.
 - Highlights, underlines, strikeouts and notes are PDF annotations. Reopening supports basic notes and simple single-region markup. Editing can replace annotation metadata. Pen and box strokes become page graphics on export. Forms support basic text and checkbox values, without XFA, calculation scripts or full validation.
 - Password-protected and encrypted files are unsupported. Editing can invalidate existing digital signatures. Drawn signatures have no cryptographic verification. **Do not use deletion for confidential redaction.** Metadata, hidden content and unused PDF objects can remain.
 - Parsing, search, rendering and export run synchronously on the main thread after loading. Large files and history snapshots can consume significant memory. Keep originals and verify representative documents before deployment.
+
+## Demo build
+
+Run `npm run build:demo` to generate a static site in `demo-dist/`. GitHub Pages serves the root of the separate `gh-pages` branch. Republish the built files there after changing the demo.
 
 ## Checks
 

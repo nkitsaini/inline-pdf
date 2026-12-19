@@ -11,6 +11,9 @@ import {
 } from "react";
 import {
   MousePointer2,
+  Pilcrow,
+  WrapText,
+  FileSignature,
   Type,
   Highlighter,
   Underline,
@@ -50,6 +53,7 @@ import {
   textError,
   type Item,
   type TextRun,
+  type SignatureInfo,
   type Note,
   type Field,
   type Mark,
@@ -71,9 +75,11 @@ import {
   clamp,
   type Snapshot,
 } from "./helpers.js";
+import { paragraph } from "./layout.js";
 import { Signature } from "./Signature.js";
 
-export type Tool = "select" | "pan" | "text" | "note" | Mark["kind"];
+export type Tool =
+  "paragraph" | "select" | "pan" | "text" | "note" | Mark["kind"];
 export type PdfEditorProps = {
   src: Uint8Array | ArrayBuffer | Blob | string;
   wasmUrl?: string;
@@ -83,10 +89,12 @@ export type PdfEditorProps = {
   style?: CSSProperties;
   initialPage?: number;
   onSave?: (bytes: Uint8Array) => void | Promise<void>;
+  onSignaturesDetected?: (signatures: readonly SignatureInfo[]) => void;
   onChange?: (dirty: boolean) => void;
   onError?: (error: Error) => void;
 };
 export type PdfEditorHandle = {
+  getSignatures: () => readonly SignatureInfo[];
   exportPdf: () => Uint8Array;
   goToPage: (page: number) => void;
   undo: () => void;
@@ -101,6 +109,12 @@ const tools: [Tool, string, LucideIcon, string][] = [
     "Edit",
     MousePointer2,
     "Click text to edit it. Drag an item to move it.",
+  ],
+  [
+    "paragraph",
+    "Paragraph",
+    Pilcrow,
+    "Click a line to reflow nearby matching text. Esc cancels.",
   ],
   ["pan", "Pan", Hand, "Drag to scroll the page."],
   ["text", "Text", Type, "Click anywhere to add text."],
@@ -189,6 +203,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     initialPage = 1,
     className = "",
     style,
+    onSignaturesDetected,
     onChange,
     onSave,
     onError,
@@ -211,6 +226,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
   const [sign, setSign] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [draft, setDraft] = useState<Draft>();
+  const [draftStart, setDraftStart] = useState<Draft>();
   const [ghost, setGhost] = useState<Item>();
   const [ink, setInk] = useState("#2354cf");
   const [highlight, setHighlight] = useState("#ffe044");
@@ -266,6 +282,13 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     }
   }, [engine, now.bytes, index, edits, zoom, draft?.id]);
   const view = preview instanceof Error ? undefined : preview;
+  const detectedFor = useRef<Uint8Array | null>(null);
+  useEffect(() => {
+    if (view && detectedFor.current !== now.bytes) {
+      detectedFor.current = now.bytes;
+      onSignaturesDetected?.(view.signatures);
+    }
+  }, [now.bytes, view, onSignaturesDetected]);
   const count = view?.count ?? 1;
   const width = view?.width ?? 600,
     height = view?.height ?? 800;
@@ -313,16 +336,11 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
   useEffect(() => {
     viewport.current?.scrollTo(0, 0);
   }, [index]);
+  // Compare to the original draft, including the inferred paragraph.
   // The preview hides the original run while editing, so PDFium may return
   // a fresh object for it. Opening and closing a run must preserve its font.
-  const originalDraft = draft && all.find((item) => item.id === draft.id);
   const dirtyDraft =
-    !!draft &&
-    (originalDraft
-      ? Object.keys(draft).some(
-          (key) => Reflect.get(draft, key) !== Reflect.get(originalDraft, key),
-        )
-      : !!draft.text.trim());
+    !!draft && (draftStart ? draft !== draftStart : !!draft.text.trim());
   const dirty = saved !== now || dirtyDraft;
   useEffect(() => {
     onChange?.(dirty);
@@ -342,6 +360,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
   function clear() {
     setSelected(undefined);
     setDraft(undefined);
+    setDraftStart(undefined);
     setGhost(undefined);
     gesture.current = null;
     setMessage("");
@@ -355,9 +374,18 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     record(changed(now, index, item, remove));
     setSelected(remove ? undefined : item.id);
     setDraft(undefined);
+    setDraftStart(undefined);
   }
   function pending() {
     if (!draft || !dirtyDraft) return now;
+    if (
+      draft.kind === "text" &&
+      draft.text.trim() &&
+      draft.y + draft.height > height + 1
+    )
+      throw Error(
+        "Text extends below the page. Widen the box, reduce the font size or shorten the text.",
+      );
     if (draft.kind === "text" && draft.font !== "Custom") {
       const err = textError(draft.text);
       if (err) throw Error(err);
@@ -419,6 +447,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     return engine.save(next.bytes, next.edits);
   }
   useImperativeHandle(ref, () => ({
+    getSignatures: () => view?.signatures ?? [],
     exportPdf,
     goToPage,
     undo,
@@ -545,8 +574,26 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
       item.kind === "text" ||
       item.kind === "note" ||
       item.kind === "field"
-    )
-      setDraft(item);
+    ) {
+      let next: Draft = item;
+      if (item.kind === "text") {
+        const run =
+          tool === "paragraph"
+            ? paragraph(
+                item,
+                all.filter((r): r is TextRun => r.kind === "text"),
+                width,
+              )
+            : item;
+        const wrapWidth =
+          run.wrapWidth ?? Math.min(width - run.x, run.width + run.size * 0.3);
+        next = measure({ ...run, wrapWidth }, fontFamily);
+        setSelected(next.id);
+        setTool("select");
+      }
+      setDraftStart(next);
+      setDraft(next);
+    }
   }
   function point(e: PointerEvent): Point {
     const rect = paper.current!.getBoundingClientRect();
@@ -566,6 +613,11 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     root.current?.focus({ preventScroll: true });
     const at = point(e);
     const target = (e.target as Element).closest<HTMLElement>("[data-id]");
+    if (tool === "paragraph") {
+      const run = all.find((i) => i.id === target?.dataset.id);
+      if (run) edit(run);
+      return;
+    }
     const under = layers.filter(
       (r) =>
         at.x >= r.x &&
@@ -597,7 +649,8 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
               bold: false,
               italic: false,
               color: "#18243a",
-              width: 80,
+              wrapWidth: Math.min(320, width - base.x),
+              width: Math.min(320, width - base.x),
               height: 18,
             }
           : { ...base, kind: "note", width: 20, height: 20, color: "#ffbf21" },
@@ -646,7 +699,12 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
           x: clamp(r.x + dx, width - r.width),
           y: clamp(r.y + dy, height - r.height),
         });
-    } else if (tool !== "select" && tool !== "text" && tool !== "note") {
+    } else if (
+      tool !== "paragraph" &&
+      tool !== "select" &&
+      tool !== "text" &&
+      tool !== "note"
+    ) {
       if (tool === "pen") g.points.push(p);
       const b = bounds(tool === "pen" ? g.points : [g.at, p]);
       setGhost({
@@ -739,7 +797,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
   const color = current && "color" in current ? current.color : marker;
   const canPaint = current
     ? "color" in current
-    : !["select", "pan", "text", "note"].includes(tool);
+    : !["select", "pan", "text", "note", "paragraph"].includes(tool);
   const hint = tools.find((t) => t[0] === tool)![3];
   return (
     <div
@@ -813,6 +871,25 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
         }
       }}
     >
+      {!!view?.signatures.length && (
+        <details className="ipe-signatures">
+          <summary>
+            <FileSignature size={15} /> {view.signatures.length} digital
+            signature{view.signatures.length === 1 ? "" : "s"} detected. Editing
+            may invalidate {view.signatures.length === 1 ? "it" : "them"}.
+          </summary>
+          <div>
+            Signature validity and signer identity have not been verified.
+          </div>
+          {view.signatures.map((s, i) => (
+            <div key={i}>
+              Signature {i + 1}
+              {s.reason && " · " + s.reason}
+              {s.time && " · " + s.time}
+            </div>
+          ))}
+        </details>
+      )}
       <div className="ipe-row ipe-header">
         {button(
           Files,
@@ -1044,6 +1121,46 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
       <div className="ipe-row ipe-context">
         {current?.kind === "text" && (
           <>
+            {button(
+              WrapText,
+              "Wrap text",
+              () =>
+                update({
+                  ...current,
+                  wrapWidth: current.wrapWidth
+                    ? 0
+                    : Math.min(
+                        width - current.x,
+                        current.width + current.size * 0.3,
+                      ),
+                }),
+              false,
+              !!current.wrapWidth,
+            )}
+            {!!current.wrapWidth && (
+              <label>
+                Width{" "}
+                <input
+                  className="ipe-number"
+                  type="number"
+                  aria-label="Text width"
+                  min={1}
+                  max={Math.floor(width - current.x)}
+                  key={current.id + "-width"}
+                  defaultValue={Math.round(current.wrapWidth)}
+                  onChange={(e) => {
+                    if (+e.target.value > 0)
+                      update({
+                        ...current,
+                        wrapWidth: clamp(+e.target.value, width - current.x, 1),
+                      });
+                  }}
+                  onBlur={(e) =>
+                    (e.target.value = String(Math.round(current.wrapWidth!)))
+                  }
+                />
+              </label>
+            )}
             <select
               aria-label="Font"
               value={current.font}
@@ -1191,35 +1308,41 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
             }}
           >
             <canvas ref={canvas} />
-            {tool === "select" &&
-              layers.map((r) => (
-                <button
-                  type="button"
-                  key={r.id}
-                  data-id={r.id}
-                  data-selected={selected === r.id || undefined}
-                  className={"ipe-target ipe-" + r.kind}
-                  style={pos(r)}
-                  aria-label={
-                    r.kind === "field" ? r.name : "text" in r ? r.text : r.kind
-                  }
-                  title={"text" in r ? r.text : r.kind}
-                  onClick={(e) => {
-                    if (e.detail === 0) edit(r);
-                  }}
-                  onFocus={() => {
-                    if (!draft) setSelected(r.id);
-                  }}
-                >
-                  {r.kind === "note" && (
-                    <StickyNote size="100%" color="#664c00" fill={r.color} />
-                  )}
-                  {selected === r.id &&
-                    (r.kind === "image" || r.kind === "embedded") && (
-                      <span data-resize="true" />
+            {(tool === "select" || tool === "paragraph") &&
+              layers
+                .filter((r) => tool === "select" || r.kind === "text")
+                .map((r) => (
+                  <button
+                    type="button"
+                    key={r.id}
+                    data-id={r.id}
+                    data-selected={selected === r.id || undefined}
+                    className={"ipe-target ipe-" + r.kind}
+                    style={pos(r)}
+                    aria-label={
+                      r.kind === "field"
+                        ? r.name
+                        : "text" in r
+                          ? r.text
+                          : r.kind
+                    }
+                    title={"text" in r ? r.text : r.kind}
+                    onClick={(e) => {
+                      if (e.detail === 0) edit(r);
+                    }}
+                    onFocus={() => {
+                      if (!draft) setSelected(r.id);
+                    }}
+                  >
+                    {r.kind === "note" && (
+                      <StickyNote size="100%" color="#664c00" fill={r.color} />
                     )}
-                </button>
-              ))}
+                    {selected === r.id &&
+                      (r.kind === "image" || r.kind === "embedded") && (
+                        <span data-resize="true" />
+                      )}
+                  </button>
+                ))}
             {ghost && (
               <div
                 className="ipe-ghost"
@@ -1260,7 +1383,7 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
                       : "Comment"
                 }
                 ref={input}
-                wrap="off"
+                wrap={draft.kind === "text" && draft.wrapWidth ? "soft" : "off"}
                 placeholder={
                   draft.kind === "note" ? "Add a comment…" : "Type here"
                 }
@@ -1269,10 +1392,14 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
                   draft.kind === "text"
                     ? {
                         ...pos(draft),
-                        width: Math.min(
-                          (width - draft.x) * scale,
-                          Math.max(100, (draft.width + 8) * scale),
-                        ),
+                        lineHeight: draft.leading ?? 1.2,
+                        overflowWrap: "anywhere",
+                        width: draft.wrapWidth
+                          ? draft.wrapWidth * scale
+                          : Math.min(
+                              (width - draft.x) * scale,
+                              Math.max(100, (draft.width + 8) * scale),
+                            ),
                         height: (draft.height + 0.25 * draft.size) * scale,
                         fontSize: draft.size * scale,
                         fontFamily: family(draft, fontFamily),
@@ -1313,7 +1440,10 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
       </div>
       <div className="ipe-status" role="status">
         {draft
-          ? "Enter to apply · Shift + Enter for a new line · Esc to cancel"
+          ? (draft.kind === "text" && draft.sources
+              ? draft.sources.length + " runs grouped · "
+              : "") +
+            "Enter to apply · Shift + Enter for a new line · Esc to cancel"
           : !view
             ? "Page unavailable"
             : !view.runs.length

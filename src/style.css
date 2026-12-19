@@ -275,3 +275,19 @@
   box-shadow: inset 0 0 0 1px #295abb4d;
   cursor: pointer;
 }
+.ipe .ipe-signatures {
+  padding: 7px 14px;
+  background: #fff5d8;
+  color: #68440e;
+  max-height: 110px;
+  overflow: auto;
+  flex: none;
+  overflow-wrap: anywhere;
+}
+.ipe .ipe-signatures summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.ipe .ipe-signatures svg {
+  vertical-align: middle;
+}

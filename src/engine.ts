@@ -6,6 +6,10 @@ export type TextRun = Box & {
   id: string;
   kind: "text";
   original?: number;
+  wrapWidth?: number;
+  lines?: string[];
+  leading?: number;
+  sources?: TextRun[];
   text: string;
   size: number;
   color: string;
@@ -55,7 +59,9 @@ export type PageAction =
 export type Change =
   Item | { kind: "delete"; original?: number; annotation?: number; id: string };
 export type Edits = Record<number, Change[]>;
+export type SignatureInfo = { reason: string; time: string };
 export type PageView = {
+  signatures: SignatureInfo[];
   width: number;
   height: number;
   count: number;
@@ -611,13 +617,13 @@ export async function createEngine(
     try {
       for (const r of changes) {
         if (r.kind === "text")
-          r.text.split("\n").forEach((text, i) => {
+          (r.lines ?? r.text.split("\n")).forEach((text, i) => {
             if (text)
               addText(
                 doc,
                 p,
                 g,
-                { ...r, text, y: r.y + 1.2 * r.size * i },
+                { ...r, text, y: r.y + (r.leading ?? 1.2) * r.size * i },
                 font,
               );
           });
@@ -640,6 +646,22 @@ export async function createEngine(
       )
     )
       check(m.FPDFPage_GenerateContent(p), "Cannot write page content");
+  }
+  function signatures(doc: number) {
+    const result: SignatureInfo[] = [];
+    for (let i = 0; i < m.FPDF_GetSignatureCount(doc); i++) {
+      const sig = m.FPDF_GetSignatureObject(doc, i);
+      if (!sig || !m.FPDFSignatureObj_GetContents(sig, 0, 0)) continue;
+      const reason = wide((p, n) => m.FPDFSignatureObj_GetReason(sig, p, n));
+      const n = m.FPDFSignatureObj_GetTime(sig, 0, 0);
+      const time = n
+        ? buffer(n, (p) =>
+            m.FPDFSignatureObj_GetTime(sig, p, n) ? heap.UTF8ToString(p) : "",
+          )
+        : "";
+      result.push({ reason, time });
+    }
+    return result;
   }
   function render(
     bytes: Uint8Array,
@@ -672,6 +694,7 @@ export async function createEngine(
             width,
             height,
             count,
+            signatures: signatures(doc),
             annotations: existing,
             runs: original,
             pixelWidth: w,

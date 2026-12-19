@@ -1,3 +1,4 @@
+import { signatureFixture } from "./signature.mjs";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -25,6 +26,44 @@ try {
   const edit = p.getByLabel("Edit text", { exact: true });
   await btn("A garden for everyone").waitFor();
   if (process.env.PREVIEW) await p.screenshot({ path: process.env.PREVIEW });
+  await btn("Paragraph").click();
+  await btn("The courtyard will open to visitors in May.").click();
+  assert((await edit.inputValue()).includes("Raised beds"));
+  await edit.press("Escape");
+  assert(await btn("Undo").isDisabled());
+  await btn("Paragraph").click();
+  await btn("The courtyard will open to visitors in May.").click();
+  await edit.fill("First example with many words for wrapping");
+  const width = p.getByLabel("Text width");
+  await width.fill("112");
+  const small = await edit.boundingBox();
+  await width.fill("420");
+  assert((await edit.boundingBox()).height < small.height);
+  await width.fill("112");
+  await btn("Apply").click();
+  const reflowDownload = p.waitForEvent("download");
+  await btn("Download").click();
+  const reflowBytes = new Uint8Array(
+    await fs.readFile(await (await reflowDownload).path()),
+  );
+  const reflowPdf = await getDocument({ data: reflowBytes, verbosity: 0 })
+    .promise;
+  const reflowText = (await (await reflowPdf.getPage(1)).getTextContent()).items
+    .map((i) => i.str)
+    .filter(Boolean);
+  assert(
+    reflowText.some(
+      (t) => t.startsWith("First example") && !t.includes("wrapping"),
+    ),
+  );
+  assert(reflowText.some((t) => t.endsWith("wrapping")));
+  assert(
+    !reflowText.some(
+      (t) => t.includes("Raised beds") || t.includes("courtyard"),
+    ),
+  );
+  await btn("Undo").click();
+  await btn("The courtyard will open to visitors in May.").waitFor();
   await btn("A garden for everyone").click();
   await edit.press("Enter");
   assert(await btn("Undo").isDisabled());
@@ -88,6 +127,17 @@ try {
     await p.evaluate(() => document.body.scrollWidth <= innerWidth),
     true,
   );
+  await edit.press("Escape");
+  p.once("dialog", (d) => d.accept());
+  await p
+    .locator("header input[type=file]")
+    .setInputFiles({
+      name: "signed.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from(await signatureFixture()),
+    });
+  await p.getByText(/1 digital signature detected/).click();
+  await p.getByText(/Signature 1 · Review/).waitFor();
   assert.deepEqual(errors, []);
   console.log("Browser workflow passed");
 } finally {
