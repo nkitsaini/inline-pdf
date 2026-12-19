@@ -48,6 +48,8 @@ Click a text run and open **Choose font**. Search for a family, preview it on th
 
 ## Controls
 
+- **Scroll** through all pages in one view. Only visible pages and a small surrounding area need canvases. Use the page number or arrow buttons to jump. Moving to another page applies valid pending text edits. Set `continuous={false}` for single-page navigation.
+
 - **Edit** opens a text run or note. Enter applies, Shift+Enter adds a line, Escape cancels. Clear the text and apply to delete it. Use the contextual toolbar to change typeface, size, weight, slant and color.
 - **Wrap text** breaks text at words within the width in PDF points. Change Width to reflow a block. Shift+Enter preserves a hard break. The editor keeps the unwrapped text while you work.
 - **Paragraph** groups nearby text with matching style and aligned left edges. Check the grouped text before applying. Adjust the width to reflow within that block or press Escape to keep the original objects. The edit is one undo step. Unrelated objects stay in place.
@@ -71,6 +73,8 @@ Click a text run and open **Choose font**. Search for a family, preview it on th
 | `googleFonts`        | Optional boolean or list of family names. Disabled by default.                                                                                       |
 | `fontSources`        | Map of self-hosted font families and their TrueType variant URLs.                                                                                    |
 | `fontData`           | Optional stable Uint8Array containing a TrueType font you can embed. Select Custom to use it. Changing this prop reloads the editor.                 |
+| `continuous`         | Stack pages in one scrolling viewport. Defaults to true.                                                                                             |
+| `onPageChange(page)` | Reports the active one-based page number.                                                                                                            |
 | `initialPage`        | One-based page number, defaults to 1.                                                                                                                |
 | `fileName`           | Download name, defaults to `edited.pdf`.                                                                                                             |
 | `onSave(bytes)`      | Replaces download with your handler. Return a promise and reject if persistence fails.                                                               |

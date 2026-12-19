@@ -355,3 +355,10 @@ test(
     assert.equal(engine.render(result, 1, [], 1).runs[0].text, "XYZ");
   },
 );
+
+test("continuous layout uses rotated page dimensions", async () => {
+  assert.deepEqual(engine.sizes(await sample()), [
+    { width: 600, height: 700 },
+    { width: 400, height: 500 },
+  ]);
+});

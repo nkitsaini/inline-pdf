@@ -84,6 +84,7 @@ import {
 import { FontPicker, useTypefaceLoader, type FontOptions } from "./Fonts.js";
 import { TableGrid, TableControls, makeTable } from "./Tables.js";
 import { Handles, transform } from "./Transform.js";
+import { PageStack } from "./PageStack.js";
 import { paragraph } from "./layout.js";
 import { Signature } from "./Signature.js";
 
@@ -104,6 +105,8 @@ export type PdfEditorProps = FontOptions & {
   className?: string;
   style?: CSSProperties;
   initialPage?: number;
+  continuous?: boolean;
+  onPageChange?: (page: number) => void;
   onSave?: (bytes: Uint8Array) => void | Promise<void>;
   onSignaturesDetected?: (signatures: readonly SignatureInfo[]) => void;
   onChange?: (dirty: boolean) => void;
@@ -231,6 +234,8 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     bytes,
     fileName = "edited.pdf",
     initialPage = 1,
+    continuous = true,
+    onPageChange,
     className = "",
     style,
     onSignaturesDetected,
@@ -246,7 +251,30 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     future: Snapshot[];
   }>({ past: [], now: { bytes, edits: {} }, future: [] });
   const { past, now, future } = history;
-  const [index, setIndex] = useState(0);
+  const [index, activate] = useState(0);
+  const [jump, setJump] = useState(0);
+  function setIndex(page: number) {
+    activate(page);
+    setJump((j) => j + 1);
+  }
+  const sizes = useMemo(() => {
+    if (!continuous) return [];
+    try {
+      return engine.sizes(now.bytes);
+    } catch {
+      return [];
+    }
+  }, [engine, now.bytes, continuous]);
+  const widest = useMemo(
+    () => sizes.reduce((w, p) => Math.max(w, p.width), 0),
+    [sizes],
+  );
+  const stacked = continuous && sizes.length > 1;
+  function activatePage(page: number) {
+    if (gesture.current || !finish()) return false;
+    activate(page);
+    return true;
+  }
   const [zoom, setZoom] = useState<number | null>(null);
   const [available, setAvailable] = useState(720);
   const [tool, setTool] = useState<Tool>("select");
@@ -336,7 +364,8 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
   const count = view?.count ?? 1;
   const width = view?.width ?? 600,
     height = view?.height ?? 800;
-  const scale = zoom ?? Math.min(1.6, Math.max(100, available - 48) / width);
+  const scale =
+    zoom ?? Math.min(1.6, Math.max(100, available - 48) / (widest || width));
   const all = useMemo(
     () => items(view ? [...view.runs, ...view.annotations] : [], edits),
     [view, edits],
@@ -378,7 +407,10 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     setIndex(clamp(Math.round(initialPage) - 1, count - 1));
   }, []);
   useEffect(() => {
-    viewport.current?.scrollTo(0, 0);
+    if (!stacked) viewport.current?.scrollTo(0, 0);
+  }, [jump, stacked]);
+  useEffect(() => {
+    onPageChange?.(index + 1);
   }, [index]);
   // Compare to the original draft, including the inferred paragraph.
   // The preview hides the original run while editing, so PDFium may return
@@ -475,9 +507,8 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
     if (!past.length) return;
     clear();
     setResults(undefined);
-    setIndex(now.redactionPage ?? 0);
     const prior = past[past.length - 1];
-    if (prior.bytes === now.bytes) setIndex(index);
+    if (prior.bytes !== now.bytes) setIndex(now.redactionPage ?? 0);
     setHistory({
       past: past.slice(0, -1),
       now: prior,
@@ -1509,201 +1540,220 @@ const Workspace = forwardRef<PdfEditorHandle, Props>(function Workspace(
         </div>
       )}
       <div ref={viewport} className="ipe-viewport">
-        {preview instanceof Error ? (
-          <div role="alert">{preview.message}</div>
-        ) : (
-          <div
-            className="ipe-paper"
-            ref={paper}
-            style={{
-              width: width * scale,
-              height: height * scale,
-              cursor:
-                tool === "select"
-                  ? "default"
-                  : tool === "pan"
-                    ? "grab"
-                    : tool === "text"
-                      ? "text"
-                      : "crosshair",
-            }}
-            onPointerDown={start}
-            onPointerMove={move}
-            onPointerUp={end}
-            onPointerCancel={() => {
-              gesture.current = null;
-              setGhost(undefined);
-            }}
-          >
-            <canvas ref={canvas} />
-            {all.map(
-              (t) =>
-                t.kind === "table" && (
-                  <TableGrid
-                    key={t.id}
-                    table={t}
-                    scale={scale}
-                    edit={tool === "select" && !draft}
-                    select={() => setSelected(t.id)}
-                    change={updateTable}
-                    report={setMessage}
-                  />
-                ),
-            )}
-            {tool === "select" && current && current.kind !== "field" && (
-              <Handles item={ghost ?? current} scale={scale} />
-            )}
-            {(tool === "select" || tool === "paragraph") &&
-              layers
-                .filter(
-                  (r) =>
-                    r.kind !== "table" &&
-                    (tool === "select" || r.kind === "text"),
-                )
-                .map((r) => (
-                  <button
-                    type="button"
-                    key={r.id}
-                    data-id={r.id}
-                    data-selected={selected === r.id || undefined}
-                    className={"ipe-target ipe-" + r.kind}
-                    style={pos(r)}
-                    aria-label={
-                      r.kind === "field"
-                        ? r.name
-                        : "text" in r
-                          ? r.text
-                          : r.kind
-                    }
-                    title={"text" in r ? r.text : r.kind}
-                    onClick={(e) => {
-                      if (e.detail === 0) edit(r);
-                    }}
-                    onFocus={() => {
-                      if (!draft) setSelected(r.id);
-                    }}
-                  >
-                    {r.kind === "note" && (
-                      <StickyNote size="100%" color="#664c00" fill={r.color} />
-                    )}
-                  </button>
-                ))}
-            {ghost && (
-              <div
-                className="ipe-ghost"
-                style={{
-                  ...pos(ghost),
-                  outlineColor: "color" in ghost ? ghost.color : ink,
-                  background:
-                    tool === "redact"
-                      ? "#000a"
-                      : ghost.kind === "highlight"
-                        ? ghost.color + "66"
-                        : "transparent",
-                }}
-              >
-                {ghost.kind === "text" && (
-                  <div
-                    style={{
-                      fontFamily: family(ghost, fontFamily),
-                      color: ghost.color,
-                      fontSize: ghost.size * scale,
-                      fontWeight: ghost.bold ? "bold" : "normal",
-                      fontStyle: ghost.italic ? "italic" : "normal",
-                      textAlign: ghost.align,
-                      lineHeight: ghost.leading ?? 1.2,
-                      whiteSpace: "pre",
-                      background: "#ffffffee",
-                    }}
-                  >
-                    {ghost.lines?.join("\n") ?? ghost.text}
-                  </div>
-                )}
-                {ghost.kind === "pen" && (
-                  <svg
-                    width="100%"
-                    height="100%"
-                    style={{ overflow: "visible" }}
-                  >
-                    <polyline
-                      fill="none"
-                      points={ghost.points
-                        ?.map((p) => p.x * scale + "," + p.y * scale)
-                        .join(" ")}
-                      stroke={ghost.color}
-                      strokeWidth={ghost.weight * scale}
+        <PageStack
+          engine={engine}
+          bytes={now.bytes}
+          edits={now.edits}
+          sizes={stacked ? sizes : []}
+          scale={scale}
+          index={index}
+          jump={jump}
+          viewport={viewport}
+          activate={activatePage}
+        >
+          {preview instanceof Error ? (
+            <div role="alert">{preview.message}</div>
+          ) : (
+            <div
+              className="ipe-paper"
+              ref={paper}
+              style={{
+                width: width * scale,
+                height: height * scale,
+                touchAction: tool === "select" ? "pan-x pan-y" : "none",
+                cursor:
+                  tool === "select"
+                    ? "default"
+                    : tool === "pan"
+                      ? "grab"
+                      : tool === "text"
+                        ? "text"
+                        : "crosshair",
+              }}
+              onPointerDown={start}
+              onPointerMove={move}
+              onPointerUp={end}
+              onPointerCancel={() => {
+                gesture.current = null;
+                setGhost(undefined);
+              }}
+            >
+              <canvas ref={canvas} />
+              {all.map(
+                (t) =>
+                  t.kind === "table" && (
+                    <TableGrid
+                      key={t.id}
+                      table={t}
+                      scale={scale}
+                      edit={tool === "select" && !draft}
+                      select={() => setSelected(t.id)}
+                      change={updateTable}
+                      report={setMessage}
                     />
-                  </svg>
-                )}
-              </div>
-            )}
-            {draft && (
-              <textarea
-                aria-label={
-                  draft.kind === "text"
-                    ? "Edit text"
-                    : draft.kind === "field"
-                      ? draft.name
-                      : "Comment"
-                }
-                ref={input}
-                wrap={draft.kind === "text" && draft.wrapWidth ? "soft" : "off"}
-                placeholder={
-                  draft.kind === "note" ? "Add a comment…" : "Type here"
-                }
-                value={draft.text}
-                style={
-                  draft.kind === "text"
-                    ? {
-                        ...pos(draft),
-                        visibility: ghost ? "hidden" : "visible",
-                        lineHeight: draft.leading ?? 1.2,
-                        textAlign: draft.align,
-                        overflowWrap: "anywhere",
-                        width: draft.wrapWidth
-                          ? draft.wrapWidth * scale
-                          : Math.min(
-                              (width - draft.x) * scale,
-                              Math.max(100, (draft.width + 8) * scale),
-                            ),
-                        height: (draft.height + 0.25 * draft.size) * scale,
-                        fontSize: draft.size * scale,
-                        fontFamily: family(draft, fontFamily),
-                        color: draft.color,
-                        fontWeight: draft.bold ? "bold" : "normal",
-                        fontStyle: draft.italic ? "italic" : "normal",
+                  ),
+              )}
+              {tool === "select" && current && current.kind !== "field" && (
+                <Handles item={ghost ?? current} scale={scale} />
+              )}
+              {(tool === "select" || tool === "paragraph") &&
+                layers
+                  .filter(
+                    (r) =>
+                      r.kind !== "table" &&
+                      (tool === "select" || r.kind === "text"),
+                  )
+                  .map((r) => (
+                    <button
+                      type="button"
+                      key={r.id}
+                      data-id={r.id}
+                      data-selected={selected === r.id || undefined}
+                      className={"ipe-target ipe-" + r.kind}
+                      style={pos(r)}
+                      aria-label={
+                        r.kind === "field"
+                          ? r.name
+                          : "text" in r
+                            ? r.text
+                            : r.kind
                       }
-                    : draft.kind === "field"
+                      title={"text" in r ? r.text : r.kind}
+                      onClick={(e) => {
+                        if (e.detail === 0) edit(r);
+                      }}
+                      onFocus={() => {
+                        if (!draft) setSelected(r.id);
+                      }}
+                    >
+                      {r.kind === "note" && (
+                        <StickyNote
+                          size="100%"
+                          color="#664c00"
+                          fill={r.color}
+                        />
+                      )}
+                    </button>
+                  ))}
+              {ghost && (
+                <div
+                  className="ipe-ghost"
+                  style={{
+                    ...pos(ghost),
+                    outlineColor: "color" in ghost ? ghost.color : ink,
+                    background:
+                      tool === "redact"
+                        ? "#000a"
+                        : ghost.kind === "highlight"
+                          ? ghost.color + "66"
+                          : "transparent",
+                  }}
+                >
+                  {ghost.kind === "text" && (
+                    <div
+                      style={{
+                        fontFamily: family(ghost, fontFamily),
+                        color: ghost.color,
+                        fontSize: ghost.size * scale,
+                        fontWeight: ghost.bold ? "bold" : "normal",
+                        fontStyle: ghost.italic ? "italic" : "normal",
+                        textAlign: ghost.align,
+                        lineHeight: ghost.leading ?? 1.2,
+                        whiteSpace: "pre",
+                        background: "#ffffffee",
+                      }}
+                    >
+                      {ghost.lines?.join("\n") ?? ghost.text}
+                    </div>
+                  )}
+                  {ghost.kind === "pen" && (
+                    <svg
+                      width="100%"
+                      height="100%"
+                      style={{ overflow: "visible" }}
+                    >
+                      <polyline
+                        fill="none"
+                        points={ghost.points
+                          ?.map((p) => p.x * scale + "," + p.y * scale)
+                          .join(" ")}
+                        stroke={ghost.color}
+                        strokeWidth={ghost.weight * scale}
+                      />
+                    </svg>
+                  )}
+                </div>
+              )}
+              {draft && (
+                <textarea
+                  aria-label={
+                    draft.kind === "text"
+                      ? "Edit text"
+                      : draft.kind === "field"
+                        ? draft.name
+                        : "Comment"
+                  }
+                  ref={input}
+                  wrap={
+                    draft.kind === "text" && draft.wrapWidth ? "soft" : "off"
+                  }
+                  placeholder={
+                    draft.kind === "note" ? "Add a comment…" : "Type here"
+                  }
+                  value={draft.text}
+                  style={
+                    draft.kind === "text"
                       ? {
                           ...pos(draft),
                           visibility: ghost ? "hidden" : "visible",
-                          fontSize: Math.min(18, draft.height * 0.72) * scale,
+                          lineHeight: draft.leading ?? 1.2,
+                          textAlign: draft.align,
+                          overflowWrap: "anywhere",
+                          width: draft.wrapWidth
+                            ? draft.wrapWidth * scale
+                            : Math.min(
+                                (width - draft.x) * scale,
+                                Math.max(100, (draft.width + 8) * scale),
+                              ),
+                          height: (draft.height + 0.25 * draft.size) * scale,
+                          fontSize: draft.size * scale,
+                          fontFamily: family(draft, fontFamily),
+                          color: draft.color,
+                          fontWeight: draft.bold ? "bold" : "normal",
+                          fontStyle: draft.italic ? "italic" : "normal",
                         }
-                      : {
-                          left: clamp(draft.x * scale, width * scale - 200),
-                          top: clamp(draft.y * scale, height * scale - 100),
-                          width: 200,
-                          height: 100,
-                          padding: 8,
-                          background: "#fff3b9",
-                        }
-                }
-                onChange={(e) => update({ ...draft, text: e.target.value })}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing
-                  ) {
-                    e.preventDefault();
-                    finish(true);
-                    root.current?.focus({ preventScroll: true });
+                      : draft.kind === "field"
+                        ? {
+                            ...pos(draft),
+                            visibility: ghost ? "hidden" : "visible",
+                            fontSize: Math.min(18, draft.height * 0.72) * scale,
+                          }
+                        : {
+                            left: clamp(draft.x * scale, width * scale - 200),
+                            top: clamp(draft.y * scale, height * scale - 100),
+                            width: 200,
+                            height: 100,
+                            padding: 8,
+                            background: "#fff3b9",
+                          }
                   }
-                }}
-              />
-            )}
-          </div>
-        )}
+                  onChange={(e) => update({ ...draft, text: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing
+                    ) {
+                      e.preventDefault();
+                      finish(true);
+                      root.current?.focus({ preventScroll: true });
+                    }
+                  }}
+                />
+              )}
+            </div>
+          )}
+        </PageStack>
       </div>
       <div className="ipe-status" role="status">
         {draft

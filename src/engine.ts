@@ -1037,5 +1037,19 @@ export async function createEngine(
     );
     return out;
   }
-  return { render, save, organize, find, extract, redact };
+  function sizes(bytes: Uint8Array) {
+    return document(bytes, (doc, count) =>
+      buffer(8, (q) =>
+        Array.from({ length: count }, (_, index) => {
+          if (m.FPDF_GetPageSizeByIndexF(doc, index, q)) {
+            const [width, height] = heap.HEAPF32.subarray(q / 4, q / 4 + 2);
+            if (width > 0 && height > 0 && Number.isFinite(width + height))
+              return { width, height };
+          }
+          return { width: 612, height: 792 };
+        }),
+      ),
+    );
+  }
+  return { render, save, organize, find, extract, redact, sizes };
 }

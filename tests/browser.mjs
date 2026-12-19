@@ -26,6 +26,26 @@ try {
   const edit = p.getByLabel("Edit text", { exact: true });
   await btn("A garden for everyone").waitFor();
   if (process.env.PREVIEW) await p.screenshot({ path: process.env.PREVIEW });
+  const scroll = p.locator(".ipe-viewport");
+  await scroll.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await btn("A season in bloom").waitFor();
+  assert.equal(await p.getByLabel("Page number").inputValue(), "2");
+  await scroll.evaluate((el) => (el.scrollTop = 0));
+  await btn("A garden for everyone").waitFor();
+  assert.equal(await p.getByLabel("Page number").inputValue(), "1");
+  // The second page is partly visible, but the first page is still active.
+  await scroll.evaluate((el) => {
+    const first = el.querySelector(".ipe-paper");
+    el.scrollTop = first.offsetHeight + 20 - el.clientHeight + 180;
+  });
+  const neighbor = await p
+    .locator('.ipe-neighbor[data-page="2"]')
+    .boundingBox();
+  await p.mouse.click(neighbor.x + 105, neighbor.y + 98);
+  assert((await edit.inputValue({ timeout: 2500 })).includes("STUDIO NOTES"));
+  await edit.press("Escape");
+  await btn("Previous page").click();
+  await btn("A garden for everyone").waitFor();
   async function drag(locator, dx, dy) {
     await locator.scrollIntoViewIfNeeded();
     const b = await locator.boundingBox();
