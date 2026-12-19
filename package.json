@@ -1,0 +1,51 @@
+{
+  "name": "inline-pdf-editor",
+  "version": "0.1.0",
+  "type": "module",
+  "files": [
+    "dist",
+    "NOTICE.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./style.css": "./dist/style.css",
+    "./pdfium.wasm": "./dist/pdfium.wasm"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.build.json && node build.mjs",
+    "check": "tsc --noEmit",
+    "test": "npm run build && node tests/engine.test.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "prepare": "npm run build"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "react-dom": ">=18"
+  },
+  "dependencies": {
+    "@embedpdf/pdfium": "2.15.1",
+    "@types/emscripten": "^1.41.6",
+    "lucide-react": "^1.94.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^5.4.0",
+    "playwright-core": "^1.56",
+    "prettier": "^3.6",
+    "react": "^19",
+    "react-dom": "^19",
+    "typescript": "^5.9",
+    "vite": "^7"
+  },
+  "description": "React component for editing PDF content, annotations and pages in the browser",
+  "sideEffects": [
+    "**/*.css"
+  ]
+}

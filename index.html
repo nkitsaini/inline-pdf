@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="data:," />
+    <title>Inline PDF · React demo</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      body {
+        margin: 0;
+        background: #f5f7fa;
+        color: #18283f;
+        font:
+          14px system-ui,
+          sans-serif;
+      }
+      main {
+        margin: auto;
+        max-width: 1280px;
+        padding: 0 3vw;
+      }
+      header {
+        height: 68px;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+      header strong {
+        font-size: 19px;
+        letter-spacing: -0.6px;
+      }
+      header span {
+        color: #596979;
+        flex: 1;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      header button {
+        border: 1px solid #d0d8e3;
+        border-radius: 8px;
+        background: white;
+        padding: 8px 14px;
+        font: inherit;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="demo"></main>
+    <script type="module" src="/demo/main.tsx"></script>
+  </body>
+</html>
